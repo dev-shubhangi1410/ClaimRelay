@@ -1,6 +1,6 @@
 # ClaimRelay
 
-ClaimRelay helps people discover and complete benefits they may be entitled to. The product brief is in `Project context.md`.
+ClaimRelay helps people discover and prepare retirement benefit claims. The included Arjun Kumar case and documents are synthetic examples.
 
 ## Start it with Docker (recommended for judges and teammates)
 
@@ -50,7 +50,15 @@ python manage.py seed_retirement
 python manage.py runserver
 ```
 
-The API health endpoint is http://localhost:8000/api/health/. The demo dashboard works without calling external AI or STT services.
+The API health endpoint is http://localhost:8000/api/health/. The case screen works without calling external AI or STT services.
+
+## Add provider keys for a live product test
+
+Copy `.env.example` to `.env` in the repository root. Add your own `GEMINI_API_KEY` for conversation parsing and document extraction, and `SARVAM_API_KEY` for transcription and speech synthesis. The keys stay in the Django backend; `.env` is ignored by Git. Set `GEMINI_MODEL`, `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, and `SARVAM_TTS_SPEAKER` there if your provider account requires different models. Start or restart `docker compose up --build` after editing the file. For native development, restart the Django process.
+
+Open the case at http://localhost:3000 (Docker) or http://localhost:5173 (native). Review the two seeded claims and the shared name discrepancy. Try a typed conversation turn, then a microphone turn. Upload a corrected **employment service record** under Documents, explicitly check the Gemini processing consent box, review the extracted fields, and click **Confirm reviewed fields**. Both claim action plans should recompute. Export a simulated draft from a ready claim. No institutional submission occurs.
+
+The seed remains synthetic so the app starts without secrets. Use synthetic files while testing: this demo has no user authentication.
 
 ### Claim and evidence API
 
@@ -65,7 +73,7 @@ Document extraction requires `GEMINI_API_KEY` and explicit per-upload consent. W
 
 ## Collaborating from GitHub
 
-See [`COLLABORATION.md`](COLLABORATION.md) for clone, branch, pull request, and coding-agent instructions. Do not make unrelated changes directly on `main`; work on a feature branch and merge via pull request.
+Clone the public GitHub repository, work on a feature branch, and open a pull request to `main`. Keep `.env` and real documents out of Git.
 
 ## Docker files
 

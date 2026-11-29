@@ -1,124 +1,696 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import {
-  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, AudioLines, Bell,
-  Check, CheckCircle2, ChevronDown, CircleHelp, Clock3, FileCheck2,
-  FileText, Filter, Flag, FolderOpen, HeartHandshake, Home, Landmark,
-  Languages, LifeBuoy, LockKeyhole, Menu, Mic2, MoreHorizontal, Plus,
-  Search, Settings2, ShieldCheck, Sparkles, Upload, UserRound, WalletCards,
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Download,
+  ExternalLink,
+  FileText,
+  Flag,
+  FolderOpen,
+  Home,
+  Landmark,
+  Languages,
+  LifeBuoy,
+  LockKeyhole,
+  Menu,
+  MoreHorizontal,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+  WalletCards,
   X,
 } from "lucide-react";
+import { confirmDocument, fetchCaseSnapshot, getClaimExportUrl, uploadDocument } from "./api/client";
+import { VoiceDock } from "./components/VoiceDock";
+import type { CaseSnapshot, PreferredLanguage, UiAction } from "./types/contract";
 
 type View = "Overview" | "My claims" | "Action plan" | "Documents" | "Activity";
-type Claim = { title: string; organization: string; status: string; progress: number; amount: string; icon: "bank" | "heart" | "file"; tone: string };
-
-const initialClaims: Claim[] = [
-  { title: "EPF account transfer", organization: "Employees' Provident Fund", status: "In progress", progress: 68, amount: "₹1,24,800", icon: "bank", tone: "mint" },
-  { title: "Group insurance benefit", organization: "Workplace insurance", status: "Needs attention", progress: 36, amount: "₹2,00,000", icon: "heart", tone: "peach" },
-  { title: "Gratuity settlement", organization: "Previous employer", status: "Ready to prepare", progress: 82, amount: "₹86,400", icon: "file", tone: "lavender" },
-];
-
-const initialActions = [
-  { title: "Update your name on the EPF profile", detail: "Unblocks 2 claims · Usually takes 5–7 days", urgent: true, done: false },
-  { title: "Upload your latest bank passbook", detail: "Needed for your insurance benefit", urgent: false, done: false },
-  { title: "Review gratuity application draft", detail: "Ready for your review", urgent: false, done: false },
-];
-
-function IconTile({ icon, tone }: { icon: Claim["icon"]; tone: string }) {
-  const Icon = icon === "bank" ? Landmark : icon === "heart" ? HeartHandshake : FileText;
-  return <span className={`icon-tile ${tone}`}><Icon size={19} strokeWidth={1.8} /></span>;
-}
 
 function App() {
   const [view, setView] = useState<View>("Overview");
-  const [claims, setClaims] = useState(initialClaims);
-  const [actions, setActions] = useState(initialActions);
-  const [transcript, setTranscript] = useState("");
+  const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
+  const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
+  const [language, setLanguage] = useState<PreferredLanguage>("en");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [docType, setDocType] = useState("service_record");
+  const [externalProcessingConsent, setExternalProcessingConsent] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
-  function addVoiceNote(event: FormEvent) {
-    event.preventDefault();
-    if (!transcript.trim()) return;
-    setNotice("Your note is saved to this demo case. Review it before taking action.");
-    setTranscript("");
+  async function refreshSnapshot(caseId?: string) {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await fetchCaseSnapshot(caseId);
+      setSnapshot(data);
+      if (data.profile?.preferred_language) {
+        setLanguage(data.profile.preferred_language);
+      }
+      if (!selectedClaimId && data.claims.length > 0) {
+        setSelectedClaimId(data.claims[0].id);
+      }
+    } catch {
+      setLoadError("Could not load case state from /api/case/. Ensure the Django backend is running.");
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function finishAction(index: number) {
-    setActions((items) => items.map((item, i) => i === index ? { ...item, done: !item.done } : item));
-    setNotice("Action plan updated.");
+  useEffect(() => {
+    refreshSnapshot();
+  }, []);
+
+  function handleUiAction(action: UiAction) {
+    if (action.type === "open_claim") {
+      setSelectedClaimId(action.claim_id);
+      setView("My claims");
+    } else if (action.type === "open_view") {
+      const map: Record<string, View> = {
+        overview: "Overview",
+        claims: "My claims",
+        workspace: "My claims",
+        actions: "Action plan",
+        documents: "Documents",
+        timeline: "Activity",
+      };
+      if (map[action.view]) {
+        setView(map[action.view]);
+      }
+    }
   }
 
-  function addClaim() {
-    setClaims((items) => [...items, {
-      title: "New benefit to explore", organization: "Added to your workspace", status: "Needs review", progress: 8, amount: "To be checked", icon: "file", tone: "sky",
-    }]);
-    setNotice("A new claim has been added to your workspace.");
+  async function handleDocumentUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || !snapshot) return;
+    if (!externalProcessingConsent) {
+      setNotice("Confirm Gemini document processing before uploading.");
+      event.target.value = "";
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await uploadDocument(file, docType, snapshot.case.id, externalProcessingConsent);
+      if (res.snapshot) {
+        setSnapshot(res.snapshot);
+      }
+      setNotice(res.message);
+    } finally {
+      setUploading(false);
+      setExternalProcessingConsent(false);
+      event.target.value = "";
+    }
+  }
+
+  async function handleDocumentConfirmation(documentId: string) {
+    if (!snapshot) return;
+    const result = await confirmDocument(documentId, snapshot.case.id);
+    if (result.snapshot) setSnapshot(result.snapshot);
+    setNotice(result.message);
+  }
+
+  const claims = snapshot?.claims ?? [];
+  const actions = snapshot?.actions ?? [];
+  const documents = snapshot?.documents ?? [];
+  const issues = snapshot?.document_issues ?? [];
+  const timeline = snapshot?.timeline ?? [];
+  const openIssues = issues.filter((i) => i.resolution_status === "OPEN");
+  const pendingActions = actions.filter((a) => a.status !== "DONE");
+  const selectedClaim = claims.find((c) => c.id === selectedClaimId) ?? claims[0] ?? null;
+  const profileInitials = (snapshot?.profile.display_name ?? "Applicant")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
+
+  const languageLabels: Record<PreferredLanguage, string> = {
+    en: "English",
+    hi: "Hindi",
+    hinglish: "Hinglish",
+  };
+
+  function cycleLanguage() {
+    const order: PreferredLanguage[] = ["en", "hi", "hinglish"];
+    const next = order[(order.indexOf(language) + 1) % order.length];
+    setLanguage(next);
+    setNotice(`Voice & response language set to ${languageLabels[next]}.`);
   }
 
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
-        <a className="brand" href="#overview" onClick={() => setView("Overview")}>
-          <span className="brand-mark"><Activity size={18} strokeWidth={2.5} /></span>
-          <span>claimrelay<span className="brand-dot">.</span></span>
-          <button className="icon-button mobile-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={18} /></button>
+        <a
+          className="brand"
+          href="#overview"
+          onClick={(e) => {
+            e.preventDefault();
+            setView("Overview");
+          }}
+        >
+          <span className="brand-mark">
+            <Activity size={18} strokeWidth={2.5} />
+          </span>
+          <span>
+            claimrelay<span className="brand-dot">.</span>
+          </span>
+          <button
+            className="icon-button mobile-close"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close menu"
+          >
+            <X size={18} />
+          </button>
         </a>
         <div className="workspace-label">YOUR WORKSPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {([
-            ["Overview", Home], ["My claims", WalletCards], ["Action plan", CheckCircle2], ["Documents", FolderOpen], ["Activity", Activity],
-          ] as const).map(([label, Icon]) => (
-            <button className={`nav-item ${view === label ? "active" : ""}`} key={label} onClick={() => { setView(label); setMobileOpen(false); }}>
-              <Icon size={18} strokeWidth={1.8} /><span>{label}</span>{label === "Action plan" && <span className="nav-count">3</span>}
+          {(
+            [
+              ["Overview", Home],
+              ["My claims", WalletCards],
+              ["Action plan", CheckCircle2],
+              ["Documents", FolderOpen],
+              ["Activity", Activity],
+            ] as const
+          ).map(([label, Icon]) => (
+            <button
+              className={`nav-item ${view === label ? "active" : ""}`}
+              key={label}
+              onClick={() => {
+                setView(label);
+                setMobileOpen(false);
+              }}
+            >
+              <Icon size={18} strokeWidth={1.8} />
+              <span>{label}</span>
+              {label === "Action plan" && pendingActions.length > 0 && (
+                <span className="nav-count">{pendingActions.length}</span>
+              )}
+              {label === "Documents" && openIssues.length > 0 && (
+                <span className="nav-count warn-count">{openIssues.length}</span>
+              )}
             </button>
           ))}
         </nav>
         <div className="sidebar-spacer" />
-        <div className="help-card"><span className="help-icon"><LifeBuoy size={17} /></span><div><strong>Need a hand?</strong><p>We’re here to help you move forward.</p><button onClick={() => setNotice("Help centre is coming soon.")}>Visit help centre <ArrowRight size={13} /></button></div></div>
-        <button className="profile-row"><span className="avatar">AK</span><span className="profile-copy"><strong>Arjun Kumar</strong><small>Personal workspace</small></span><MoreHorizontal size={19} /></button>
+        <div className="help-card">
+          <span className="help-icon">
+            <LifeBuoy size={17} />
+          </span>
+          <div>
+            <strong>Voice-first guidance</strong>
+            <p>Speak in English, Hindi, or Hinglish using the dock below.</p>
+          </div>
+        </div>
+        <div className="profile-row">
+          <span className="avatar">{profileInitials}</span>
+          <span className="profile-copy">
+            <strong>{snapshot?.profile.display_name ?? "Applicant"}</strong>
+            <small>Case v{snapshot?.case.version ?? 1}</small>
+          </span>
+          <MoreHorizontal size={19} />
+        </div>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
-          <button className="icon-button menu-toggle" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={20} /></button>
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-slash">/</span><strong>{view}</strong></div>
-          <div className="topbar-actions"><button className="language-button"><Languages size={16} /> English <ChevronDown size={14} /></button><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><span className="top-avatar">AK</span></div>
+          <button
+            className="icon-button menu-toggle"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open menu"
+          >
+            <Menu size={20} />
+          </button>
+          <div className="breadcrumbs">
+            <span>Workspace</span>
+            <span className="crumb-slash">/</span>
+            <strong>{view}</strong>
+          </div>
+          <div className="topbar-actions">
+            <button className="language-button" onClick={cycleLanguage}>
+              <Languages size={16} /> {languageLabels[language]} <ChevronDown size={14} />
+            </button>
+            <button
+              className="icon-button notification-button"
+              aria-label="Refresh case state"
+              onClick={() => refreshSnapshot(snapshot?.case.id)}
+              title="Sync case state"
+            >
+              <RefreshCw size={17} className={loading ? "spin" : ""} />
+            </button>
+            <button className="icon-button notification-button" aria-label="Notifications">
+              <Bell size={18} />
+              {openIssues.length > 0 && <i />}
+            </button>
+            <span className="top-avatar">{profileInitials}</span>
+          </div>
         </header>
 
         <div className="page-content">
-          <div className="welcome-row"><div><div className="eyebrow">SUNDAY, 29 NOVEMBER 2026 <span className="eyebrow-dot">·</span> YOUR BENEFITS, IN ONE PLACE</div><h1>{view === "Overview" ? <>Good morning, Arjun <span className="wave">✳</span></> : view}</h1><p className="welcome-subtitle">{view === "Overview" ? "A little progress today can make a big difference tomorrow." : `Keep your ${view.toLowerCase()} moving, one clear step at a time.`}</p></div><button className="outline-button" onClick={() => setNotice("Your demo workspace is up to date.")}><Clock3 size={16} /> Last synced just now</button></div>
-
-          <section className="voice-banner">
-            <div className="voice-orb"><AudioLines size={23} /></div>
-            <div className="voice-copy"><span className="voice-kicker"><span className="live-dot" /> YOUR VOICE, YOUR STARTING POINT</span><h2>What’s on your mind?</h2><p>Tell us what changed. We’ll help figure out the next step.</p></div>
-            <form className="voice-entry" onSubmit={addVoiceNote}><Mic2 size={17} /><input value={transcript} onChange={(event) => setTranscript(event.target.value)} placeholder="Try: I changed jobs last month…" aria-label="Describe what happened" /><button type="submit" aria-label="Save voice note"><ArrowRight size={18} /></button><small>Type here or dictate with Wispr Flow</small></form>
-            <div className="voice-spark spark-one">✳</div><div className="voice-spark spark-two">✳</div>
-          </section>
-
-          <div className="section-heading"><div><span className="section-kicker">YOUR SNAPSHOT</span><h2>Everything, at a glance</h2></div><button className="text-button" onClick={() => setView("My claims")}>View all claims <ArrowRight size={15} /></button></div>
-
-          <section className="stats-grid" aria-label="Claims summary">
-            <article className="stat-card"><span className="stat-icon mint"><WalletCards size={18} /></span><span className="stat-label">Active claims</span><div className="stat-value">{claims.length}<span className="stat-trend"><ArrowUpRight size={13} /> +1 this month</span></div><div className="stat-foot">Across 3 institutions</div></article>
-            <article className="stat-card"><span className="stat-icon peach"><Sparkles size={18} /></span><span className="stat-label">Potential benefits</span><div className="stat-value">₹4.1L<span className="stat-trend neutral">to explore</span></div><div className="stat-foot">Based on your shared details</div></article>
-            <article className="stat-card"><span className="stat-icon lavender"><CheckCircle2 size={18} /></span><span className="stat-label">Completed this month</span><div className="stat-value">2<span className="stat-trend"><ArrowUpRight size={13} /> Looking good</span></div><div className="stat-foot">You’re building momentum</div></article>
-            <article className="stat-card"><span className="stat-icon butter"><Clock3 size={18} /></span><span className="stat-label">Needs your attention</span><div className="stat-value">{actions.filter((action) => !action.done).length}<span className="stat-trend attention"><ArrowDownRight size={13} /> Next step ready</span></div><div className="stat-foot">One step can unblock 2 claims</div></article>
-          </section>
-
-          <div className="content-grid">
-            <section className="panel claims-panel"><div className="panel-heading"><div><span className="section-kicker">IN PROGRESS</span><h2>Your claims</h2></div><div className="panel-actions"><button className="icon-button subtle" aria-label="Filter claims" onClick={() => setNotice("Showing all claims.")}><Filter size={17} /></button><button className="small-add" onClick={addClaim}><Plus size={15} /> Add claim</button></div></div>
-              <div className="claim-list">{claims.map((claim, index) => <article className="claim-row" key={`${claim.title}-${index}`}><IconTile icon={claim.icon} tone={claim.tone} /><div className="claim-main"><div className="claim-title-line"><h3>{claim.title}</h3><span className={`status-pill ${claim.status === "Needs attention" ? "status-warn" : claim.status === "Ready to prepare" ? "status-ready" : ""}`}><span />{claim.status}</span></div><p>{claim.organization}</p><div className="progress-line"><div className="progress-track"><span style={{ width: `${claim.progress}%` }} /></div><small>{claim.progress}% complete</small></div></div><div className="claim-amount"><strong>{claim.amount}</strong><small>Potential value</small></div><button className="row-arrow" aria-label={`Open ${claim.title}`} onClick={() => setView("My claims")}><ArrowRight size={17} /></button></article>)}</div>
-              <button className="panel-footer" onClick={() => setView("My claims")}>See all your claims <ArrowRight size={15} /></button>
-            </section>
-
-            <section className="panel actions-panel"><div className="panel-heading"><div><span className="section-kicker">A CLEAR NEXT STEP</span><h2>Your action plan</h2></div><button className="icon-button subtle" aria-label="Action plan options"><MoreHorizontal size={19} /></button></div><p className="panel-intro">We’ve sorted what matters most, so you don’t have to.</p><div className="action-list">{actions.map((action, index) => <article className={`action-row ${action.done ? "is-done" : ""}`} key={action.title}><button className="action-check" onClick={() => finishAction(index)} aria-label={action.done ? "Mark incomplete" : "Mark complete"}>{action.done && <Check size={13} />}</button><div className="action-copy"><h3>{action.title}</h3><p>{action.detail}</p>{action.urgent && !action.done && <span className="priority-tag"><Flag size={11} /> HIGH IMPACT</span>}</div><button className="action-arrow" aria-label="Open action" onClick={() => setNotice("This demo keeps action details in your local workspace.")}><ArrowRight size={16} /></button></article>)}</div><button className="panel-footer" onClick={() => setView("Action plan")}>Open full action plan <ArrowRight size={15} /></button></section>
+          <div className="welcome-row">
+            <div>
+              <div className="eyebrow">
+                VOICE-FIRST RETIREMENT WORKSPACE <span className="eyebrow-dot">·</span> EPF &amp; EPS
+              </div>
+              <h1>
+                {view === "Overview" ? (
+                  <>
+                    Welcome, {snapshot?.profile.display_name.split(" ")[0] ?? "there"}{" "}
+                    <span className="wave">✳</span>
+                  </>
+                ) : (
+                  view
+                )}
+              </h1>
+              <p className="welcome-subtitle">
+                Synchronized with live backend case state.
+              </p>
+            </div>
+            <button className="outline-button" onClick={() => refreshSnapshot(snapshot?.case.id)}>
+              <Clock3 size={16} /> Case v{snapshot?.case.version ?? 1}
+            </button>
           </div>
 
-          <section className="bottom-row"><div className="source-note"><span className="source-shield"><ShieldCheck size={17} /></span><div><strong>Guidance grounded in official sources</strong><p>We show where information comes from, so you can make decisions with confidence.</p></div><button onClick={() => setNotice("Official source links will appear alongside each benefit.")}><CircleHelp size={17} /></button></div><div className="privacy-note"><LockKeyhole size={15} /><span>Your documents stay private</span><button onClick={() => setNotice("Your data is private to this demo workspace.")}>Learn how <ArrowRight size={13} /></button></div></section>
-          <footer className="page-footer"><span>© 2026 ClaimRelay</span><span>Made for your next step <span className="footer-heart">♥</span></span><span><button onClick={() => setView("Documents")}>Your data, your choice</button><span className="footer-separator">·</span><button onClick={() => setNotice("Support details coming soon.")}>Get support</button></span></footer>
+          {loadError && (
+            <div className="dock-error" role="alert" style={{ marginBottom: 18 }}>
+              <AlertTriangle size={16} />
+              <span>{loadError}</span>
+              <button onClick={() => refreshSnapshot()}>Retry</button>
+            </div>
+          )}
+
+          {/* Persistent Voice Dock across all screens */}
+          <VoiceDock
+            snapshot={snapshot}
+            language={language}
+            onSnapshotUpdate={(next) => setSnapshot(next)}
+            onUiAction={handleUiAction}
+            onNotice={(msg) => setNotice(msg)}
+          />
+
+          {view === "Overview" && (
+            <>
+              <section className="stats-grid" aria-label="Claims summary">
+                <article className="stat-card">
+                  <span className="stat-icon mint">
+                    <WalletCards size={18} />
+                  </span>
+                  <span className="stat-label">Discovered claims</span>
+                  <div className="stat-value">{claims.length}</div>
+                  <div className="stat-foot">EPF Settlement &amp; EPS Pension</div>
+                </article>
+                <article className="stat-card">
+                  <span className="stat-icon peach">
+                    <AlertTriangle size={18} />
+                  </span>
+                  <span className="stat-label">Open document issues</span>
+                  <div className="stat-value">{openIssues.length}</div>
+                  <div className="stat-foot">
+                    {openIssues.length > 0 ? "Blocking shared prerequisites" : "All documents consistent"}
+                  </div>
+                </article>
+                <article className="stat-card">
+                  <span className="stat-icon butter">
+                    <Clock3 size={18} />
+                  </span>
+                  <span className="stat-label">Pending actions</span>
+                  <div className="stat-value">{pendingActions.length}</div>
+                  <div className="stat-foot">Prioritized by dependency order</div>
+                </article>
+                <article className="stat-card">
+                  <span className="stat-icon lavender">
+                    <Sparkles size={18} />
+                  </span>
+                  <span className="stat-label">Case version</span>
+                  <div className="stat-value">v{snapshot?.case.version ?? 1}</div>
+                  <div className="stat-foot">Authoritative backend snapshot</div>
+                </article>
+              </section>
+
+              <div className="content-grid">
+                <section className="panel claims-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <span className="section-kicker">DISCOVERED ENTITLEMENTS</span>
+                      <h2>Your claims</h2>
+                    </div>
+                    <button className="text-button" onClick={() => setView("My claims")}>
+                      Open workspace <ArrowRight size={15} />
+                    </button>
+                  </div>
+                  <div className="claim-list">
+                    {claims.map((claim) => (
+                      <article className="claim-row" key={claim.id}>
+                        <span className="icon-tile mint">
+                          <Landmark size={19} strokeWidth={1.8} />
+                        </span>
+                        <div className="claim-main">
+                          <div className="claim-title-line">
+                            <h3>{claim.title ?? claim.entitlement_code}</h3>
+                            <span
+                              className={`status-pill ${
+                                claim.lifecycle_status === "BLOCKED" || claim.lifecycle_status === "REJECTED"
+                                  ? "status-warn"
+                                  : claim.lifecycle_status === "READY" ||
+                                    claim.lifecycle_status === "APPLICATION_PREPARED"
+                                  ? "status-ready"
+                                  : ""
+                              }`}
+                            >
+                              <span />
+                              {claim.lifecycle_status}
+                            </span>
+                          </div>
+                          <p>
+                            {claim.institution ?? "EPFO"} · Eligibility: {claim.eligibility_status}
+                          </p>
+                          <small>
+                            {claim.blockers.length > 0
+                              ? `Blocked by ${claim.blockers.length} shared prerequisite(s)`
+                              : "No active blockers"}
+                          </small>
+                        </div>
+                        <button
+                          className="row-arrow"
+                          aria-label={`Open ${claim.title ?? claim.entitlement_code}`}
+                          onClick={() => {
+                            setSelectedClaimId(claim.id);
+                            setView("My claims");
+                          }}
+                        >
+                          <ArrowRight size={17} />
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="panel actions-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <span className="section-kicker">DEPENDENCY PLAN</span>
+                      <h2>Prioritized next actions</h2>
+                    </div>
+                  </div>
+                  <div className="action-list">
+                    {actions.map((action) => (
+                      <article
+                        className={`action-row ${action.status === "DONE" ? "is-done" : ""}`}
+                        key={action.id}
+                      >
+                        <span className="action-check">
+                          {action.status === "DONE" && <Check size={13} />}
+                        </span>
+                        <div className="action-copy">
+                          <h3>{action.title ?? action.type}</h3>
+                          <p>{action.description ?? `Status: ${action.status}`}</p>
+                          {action.affected_claim_ids.length > 1 && action.status !== "DONE" && (
+                            <span className="priority-tag">
+                              <Flag size={11} /> UNBLOCKS {action.affected_claim_ids.length} CLAIMS
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                  <button className="panel-footer" onClick={() => setView("Action plan")}>
+                    Open full action plan <ArrowRight size={15} />
+                  </button>
+                </section>
+              </div>
+            </>
+          )}
+
+          {view === "My claims" && (
+            <div className="content-grid">
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <span className="section-kicker">CLAIMS</span>
+                    <h2>Select a claim</h2>
+                  </div>
+                </div>
+                <div className="claim-list">
+                  {claims.map((claim) => (
+                    <article
+                      className={`claim-row ${selectedClaim?.id === claim.id ? "selected-claim" : ""}`}
+                      key={claim.id}
+                      onClick={() => setSelectedClaimId(claim.id)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <span className="icon-tile mint">
+                        <Landmark size={18} />
+                      </span>
+                      <div className="claim-main">
+                        <div className="claim-title-line">
+                          <h3>{claim.title ?? claim.entitlement_code}</h3>
+                          <span className="status-pill">
+                            <span />
+                            {claim.lifecycle_status}
+                          </span>
+                        </div>
+                        <p>{claim.eligibility_status}</p>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+
+              <section className="panel">
+                {selectedClaim ? (
+                  <>
+                    <div className="panel-heading">
+                      <div>
+                        <span className="section-kicker">CLAIM WORKSPACE</span>
+                        <h2>{selectedClaim.title ?? selectedClaim.entitlement_code}</h2>
+                      </div>
+                      <a
+                        className="small-add"
+                        href={getClaimExportUrl(selectedClaim.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Download size={14} /> Export Draft
+                      </a>
+                    </div>
+                    <p className="panel-intro">
+                      Status: <strong>{selectedClaim.lifecycle_status}</strong> · Eligibility:{" "}
+                      <strong>{selectedClaim.eligibility_status}</strong>
+                    </p>
+                    {selectedClaim.official_sources.length > 0 && (
+                      <div className="workspace-block">
+                        <strong>Official sources</strong>
+                        <ul className="source-list">
+                          {selectedClaim.official_sources.map((src) => (
+                            <li key={src.url}>
+                              <a href={src.url} target="_blank" rel="noreferrer">
+                                {src.label} <ExternalLink size={12} />
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <div className="workspace-block">
+                      <strong>Claim timeline</strong>
+                      <div className="timeline-list">
+                        {timeline
+                          .filter((t) => !t.claim_id || t.claim_id === selectedClaim.id)
+                          .map((ev) => (
+                            <div className="timeline-item" key={ev.id}>
+                              <span className="timeline-badge">{ev.event_type}</span>
+                              <p>{ev.summary}</p>
+                              <small>{new Date(ev.occurred_at).toLocaleString()}</small>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p>No claims discovered yet. Describe your retirement circumstances in the voice dock above.</p>
+                )}
+              </section>
+            </div>
+          )}
+
+          {view === "Action plan" && (
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <span className="section-kicker">PRIORITIZED DEPENDENCIES</span>
+                  <h2>Action Plan</h2>
+                </div>
+              </div>
+              <div className="action-list">
+                {actions.map((action) => (
+                  <article
+                    className={`action-row ${action.status === "DONE" ? "is-done" : ""}`}
+                    key={action.id}
+                  >
+                    <span className="action-check">{action.status === "DONE" && <Check size={13} />}</span>
+                    <div className="action-copy">
+                      <h3>
+                        #{action.priority} · {action.title ?? action.type}
+                      </h3>
+                      <p>{action.description}</p>
+                      <small>
+                        Status: {action.status} · Affects {action.affected_claim_ids.length} claim(s)
+                      </small>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {view === "Documents" && (
+            <div className="content-grid">
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <span className="section-kicker">UPLOAD &amp; VALIDATE</span>
+                    <h2>Documents</h2>
+                  </div>
+                </div>
+                <div className="upload-bar">
+                  <select value={docType} onChange={(e) => setDocType(e.target.value)} aria-label="Document type">
+                    <option value="identity_proof">Identity proof</option>
+                    <option value="service_record">Employment service record (including corrected copy)</option>
+                    <option value="retirement_order">Retirement order</option>
+                    <option value="correction_proof">Correction proof</option>
+                  </select>
+                  <label>
+                    <input type="checkbox" checked={externalProcessingConsent} onChange={(e) => setExternalProcessingConsent(e.target.checked)} />
+                    Send this document to Gemini for extraction
+                  </label>
+                  <label className="small-add" style={{ cursor: "pointer" }}>
+                    <Upload size={14} /> {uploading ? "Uploading…" : "Upload document"}
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      onChange={handleDocumentUpload}
+                      hidden
+                      disabled={uploading}
+                    />
+                  </label>
+                </div>
+
+                <div className="claim-list">
+                  {documents.map((doc) => (
+                    <article className="claim-row" key={doc.id}>
+                      <span className="icon-tile lavender">
+                        <FileText size={18} />
+                      </span>
+                      <div className="claim-main">
+                        <div className="claim-title-line">
+                          <h3>{doc.type}</h3>
+                          <span
+                            className={`status-pill ${
+                              doc.verification_status === "DISCREPANCY_DETECTED" ? "status-warn" : "status-ready"
+                            }`}
+                          >
+                            <span />
+                            {doc.verification_status}
+                          </span>
+                        </div>
+                        <p>
+                          {doc.extracted_field_summaries.map((f) => `${f.field}: ${f.value}`).join(" · ")}
+                        </p>
+                        {doc.verification_status === "AWAITING_REVIEW" && (
+                          <button className="text-button" onClick={() => handleDocumentConfirmation(doc.id)}>
+                            Confirm reviewed fields
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <span className="section-kicker">DISCREPANCY DETECTION</span>
+                    <h2>Document Issues</h2>
+                  </div>
+                </div>
+                <div className="action-list">
+                  {issues.map((issue) => (
+                    <article className="action-row" key={issue.id}>
+                      <span className="action-check">
+                        {issue.resolution_status === "RESOLVED" ? <Check size={13} /> : "!"}
+                      </span>
+                      <div className="action-copy">
+                        <h3>
+                          {issue.field} ({issue.severity})
+                        </h3>
+                        <p>{issue.summary}</p>
+                        <small>
+                          Status: {issue.resolution_status} · Affects {issue.affected_claim_ids.length} claim(s)
+                        </small>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {view === "Activity" && (
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <span className="section-kicker">AUDIT TRAIL</span>
+                  <h2>Case Timeline</h2>
+                </div>
+              </div>
+              <div className="timeline-list">
+                {timeline.map((ev) => (
+                  <div className="timeline-item" key={ev.id}>
+                    <span className="timeline-badge">{ev.event_type}</span>
+                    <p>{ev.summary}</p>
+                    <small>{new Date(ev.occurred_at).toLocaleString()}</small>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="bottom-row">
+            <div className="source-note">
+              <span className="source-shield">
+                <ShieldCheck size={17} />
+              </span>
+              <div>
+                <strong>Guidance grounded in official sources</strong>
+                <p>Eligibility rules and institutional links are separated from simulated demo actions.</p>
+              </div>
+            </div>
+            <div className="privacy-note">
+              <LockKeyhole size={15} />
+              <span>API keys stay server-side</span>
+            </div>
+          </section>
         </div>
       </main>
 
-      {notice && <div className="toast" role="status"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice("")} aria-label="Dismiss"><X size={15} /></button></div>}
+      {notice && (
+        <div className="toast" role="status">
+          <CheckCircle2 size={17} />
+          {notice}
+          <button onClick={() => setNotice("")} aria-label="Dismiss">
+            <X size={15} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

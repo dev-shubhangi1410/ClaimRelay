@@ -64,7 +64,7 @@ class ClaimWorkflowTests(TestCase):
     def test_seed_has_two_blocked_claims_and_one_shared_prerequisite(self):
         snapshot = self.client.get("/api/case/").json()
         self.assertEqual(len(snapshot["claims"]), 2)
-        self.assertTrue(all(claim["lifecycle_status"] == Claim.Status.BLOCKED for claim in snapshot["claims"]))
+        self.assertTrue(all(claim["lifecycle_status"] == "BLOCKED" for claim in snapshot["claims"]))
         shared = [action for action in snapshot["actions"] if action["code"] == "resolve:name_mismatch"]
         self.assertEqual(len(shared), 1)
         self.assertEqual(len(shared[0]["affected_claim_ids"]), 2)
