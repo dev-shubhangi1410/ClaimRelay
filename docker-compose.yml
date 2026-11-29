@@ -22,9 +22,11 @@ services:
       DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
       DATABASE_URL: postgresql://claimrelay:claimrelay-local@db:5432/claimrelay
-      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-qwen/qwen3.8-27b}
       STT_PROVIDER: ${STT_PROVIDER:-sarvam}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v4}

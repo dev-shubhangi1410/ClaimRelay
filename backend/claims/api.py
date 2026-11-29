@@ -91,8 +91,8 @@ class DocumentUploadView(APIView):
 
         if document.status == Document.Status.EXTRACTION_FAILED:
             messages = {
-                "PROVIDER_UNAVAILABLE": "Gemini key is not set. The file is retained but not processed.",
-                "DOCUMENT_EXTRACTION_FAILED": "Gemini could not extract this file. Try a clearer synthetic document.",
+                "PROVIDER_UNAVAILABLE": "No AI extraction key is set. The file is retained but not processed.",
+                "DOCUMENT_EXTRACTION_FAILED": "The AI providers could not extract this file. Try a clearer synthetic document.",
             }
             return _error(
                 document.extraction_error,

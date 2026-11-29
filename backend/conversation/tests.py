@@ -17,7 +17,7 @@ class ConversationTurnTests(TestCase):
             self.assertEqual(_gemini_api_key(), "")
 
     def test_idempotency_and_confirmation_flow(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "AI_API_KEY": ""}, clear=False):
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""}, clear=False):
             turn_id = str(uuid4())
             resp1 = self.client.post(
                 "/api/conversation/turn/",

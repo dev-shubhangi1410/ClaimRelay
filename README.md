@@ -54,7 +54,7 @@ The API health endpoint is http://localhost:8000/api/health/. The case screen wo
 
 ## Add provider keys for a live product test
 
-Copy `.env.example` to `.env` in the repository root. Add your own `GEMINI_API_KEY` for conversation parsing and document extraction, and `SARVAM_API_KEY` for transcription and speech synthesis. The keys stay in the Django backend; `.env` is ignored by Git. Set `GEMINI_MODEL`, `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, and `SARVAM_TTS_SPEAKER` there if your provider account requires different models. Start or restart `docker compose up --build` after editing the file. For native development, restart the Django process.
+Copy `.env.example` to `.env` in the repository root. Add `GEMINI_API_KEY` and/or `GROQ_API_KEY` for intent parsing and document extraction, and `SARVAM_API_KEY` for transcription and speech synthesis. The keys stay in the Django backend; `.env` is ignored by Git. GroqCloud is tried first by default; set `AI_PROVIDER=gemini` to reverse the order. The second configured AI provider is attempted when the first fails or returns invalid output. If both configured providers fail, the request returns an error. If neither key is set, manual conversation uses the deterministic local parser so the app still starts. GroqCloud PDF extraction renders documents of up to three pages as images. Start or restart `docker compose up --build` after editing `.env`. For native development, restart the Django process.
 
 Open the case at http://localhost:3000 (Docker) or http://localhost:5173 (native). Review the two seeded claims and the shared name discrepancy. Try a typed conversation turn, then a microphone turn. Upload a corrected **employment service record** under Documents, explicitly check the Gemini processing consent box, review the extracted fields, and click **Confirm reviewed fields**. Both claim action plans should recompute. Export a simulated draft from a ready claim. No institutional submission occurs.
 
@@ -69,7 +69,7 @@ The seed remains synthetic so the app starts without secrets. Use synthetic file
 - `GET /api/claims/{id}/export/` downloads a simulated PDF application draft. It does not submit a claim.
 - The conversation module can dispatch `UpdateConfirmedFacts`, `DiscoverEntitlements`, `PrepareApplication`, `ReportRejection`, `ResolveAction`, and read commands through `claims.domain.execute_intent(...)`. It checks case version and idempotency and returns an authoritative snapshot.
 
-Document extraction requires `GEMINI_API_KEY` and explicit per-upload consent. Without the key, the API remains available and reports `PROVIDER_UNAVAILABLE`; the synthetic seed case is generated locally without Gemini.
+Document extraction requires a Gemini or GroqCloud key and explicit per-upload consent to send the document to either configured provider. Without both keys, the API remains available and reports `PROVIDER_UNAVAILABLE`; the synthetic seed case is generated locally without AI.
 
 ## Collaborating from GitHub
 
