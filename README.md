@@ -46,10 +46,22 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.lock
 python manage.py migrate
+python manage.py seed_retirement
 python manage.py runserver
 ```
 
 The API health endpoint is http://localhost:8000/api/health/. The demo dashboard works without calling external AI or STT services.
+
+### Claim and evidence API
+
+- `GET /api/case/` returns the versioned case snapshot.
+- `GET /api/claims/{id}/` returns a claim and its case snapshot.
+- `POST /api/documents/upload/` accepts multipart `file`, `case_id`, `document_type`, and `external_processing_consent=true`.
+- `POST /api/documents/{id}/confirm/` confirms fields after the user reviews Gemini's extraction.
+- `GET /api/claims/{id}/export/` downloads a simulated PDF application draft. It does not submit a claim.
+- The conversation module can dispatch `UpdateConfirmedFacts`, `DiscoverEntitlements`, `PrepareApplication`, `ReportRejection`, `ResolveAction`, and read commands through `claims.domain.execute_intent(...)`. It checks case version and idempotency and returns an authoritative snapshot.
+
+Document extraction requires `GEMINI_API_KEY` and explicit per-upload consent. Without the key, the API remains available and reports `PROVIDER_UNAVAILABLE`; the synthetic seed case is generated locally without Gemini.
 
 ## Collaborating from GitHub
 

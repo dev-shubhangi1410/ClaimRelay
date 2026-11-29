@@ -23,3 +23,11 @@ backend/.pytest_cache/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local temporary files
+
+# Project context and FE/BE contract files
+Project context.md
+FE BE contract.md
+COLLABORATION.md
+backend/media/
