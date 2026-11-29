@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from django.test import TestCase
 from rest_framework.test import APIClient
+from claims.models import Claim
 
 
 class ConversationTurnTests(TestCase):
@@ -68,3 +69,7 @@ class ConversationTurnTests(TestCase):
             data2 = resp_confirm.json()
             self.assertEqual(data2["status"], "completed")
             self.assertGreater(data2["snapshot"]["case"]["version"], 1)
+            self.assertEqual(
+                Claim.objects.get(case_id=data2["snapshot"]["case"]["id"], entitlement_code="eps_pension").lifecycle_status,
+                Claim.Status.REJECTED,
+            )

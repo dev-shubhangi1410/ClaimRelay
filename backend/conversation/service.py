@@ -9,11 +9,11 @@ from uuid import UUID, uuid4
 from django.db import transaction
 from django.utils import timezone
 
+from api.claim_adapter import active_case
 from api.domain_contract import (
     ActorContext,
     AnswerClarificationCommand,
     CreateCaseCommand,
-    DEFAULT_CASE_ID,
     DiscoverEntitlementsCommand,
     DomainCommand,
     DomainResult,
@@ -235,7 +235,7 @@ def handle_conversation_turn(
     if existing_turn is not None:
         return existing_turn.response_payload, 200
 
-    resolved_case_id = UUID(case_id) if case_id else UUID(DEFAULT_CASE_ID)
+    resolved_case_id = UUID(case_id) if case_id else active_case().id
 
     # 2. Load or create session
     session = None
@@ -317,8 +317,9 @@ def handle_conversation_turn(
             idempotency_key=turn_uuid,
             expected_case_version=expected_case_version if expected_case_version is not None else pending.expected_case_version,
         )
-        pending.status = PendingConfirmation.STATUS_ACCEPTED
-        pending.save(update_fields=["status"])
+        if not domain_result.error:
+            pending.status = PendingConfirmation.STATUS_ACCEPTED
+            pending.save(update_fields=["status"])
 
         response_text = _format_response_text(domain_result)
         final_snapshot = _attach_conversation_to_snapshot(domain_result.snapshot, session)

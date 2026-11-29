@@ -68,7 +68,6 @@ export interface ConversationState {
 
 export interface CaseSnapshot {
   schema_version: string;
-  is_contract_preview?: boolean;
   case: {
     id: string;
     lifecycle_status: string;

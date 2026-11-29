@@ -22,6 +22,15 @@ services:
       DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
       DATABASE_URL: postgresql://claimrelay:claimrelay-local@db:5432/claimrelay
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v4}
+      SARVAM_STT_MODE: ${SARVAM_STT_MODE:-codemix}
+      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v2}
+      SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-anushka}
+    volumes:
+      - claimrelay-media:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -38,3 +47,4 @@ services:
 
 volumes:
   claimrelay-postgres:
+  claimrelay-media:

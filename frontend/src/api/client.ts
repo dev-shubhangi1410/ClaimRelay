@@ -68,29 +68,36 @@ export async function synthesizeSpeech(
 export async function uploadDocument(
   file: File,
   documentType: string,
-  caseId: string
+  caseId: string,
+  externalProcessingConsent: boolean
 ): Promise<{ ok: boolean; snapshot?: CaseSnapshot; message: string }> {
   const form = new FormData();
   form.append("file", file);
   form.append("document_type", documentType);
   form.append("case_id", caseId);
+  form.append("external_processing_consent", String(externalProcessingConsent));
 
   const res = await fetch("/api/documents/upload/", {
     method: "POST",
     body: form,
   });
 
-  if (res.status === 404) {
-    return {
-      ok: false,
-      message: "Document upload endpoint (/api/documents/upload/) is owned by your teammate and not merged yet.",
-    };
-  }
-  if (!res.ok) {
-    return { ok: false, message: `Document upload failed (${res.status}).` };
-  }
   const data = await res.json();
-  return { ok: true, snapshot: data.snapshot, message: "Document uploaded and validated." };
+  if (!res.ok) {
+    return { ok: false, snapshot: await fetchCaseSnapshot(caseId), message: data.error?.message ?? `Document upload failed (${res.status}).` };
+  }
+  return { ok: true, snapshot: await fetchCaseSnapshot(caseId), message: "Document extracted. Review its fields before confirming." };
+}
+
+export async function confirmDocument(documentId: string, caseId: string): Promise<{ ok: boolean; snapshot?: CaseSnapshot; message: string }> {
+  const res = await fetch(`/api/documents/${encodeURIComponent(documentId)}/confirm/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ confirm_extracted_fields: true }),
+  });
+  const data = await res.json();
+  if (!res.ok) return { ok: false, message: data.error?.message ?? `Confirmation failed (${res.status}).` };
+  return { ok: true, snapshot: await fetchCaseSnapshot(caseId), message: "Document confirmed; claim actions recalculated." };
 }
 
 export function getClaimExportUrl(claimId: string): string {

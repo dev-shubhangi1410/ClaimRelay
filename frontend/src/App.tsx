@@ -27,7 +27,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { fetchCaseSnapshot, getClaimExportUrl, uploadDocument } from "./api/client";
+import { confirmDocument, fetchCaseSnapshot, getClaimExportUrl, uploadDocument } from "./api/client";
 import { VoiceDock } from "./components/VoiceDock";
 import type { CaseSnapshot, PreferredLanguage, UiAction } from "./types/contract";
 
@@ -42,7 +42,8 @@ function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [docType, setDocType] = useState("JOINT_DECLARATION");
+  const [docType, setDocType] = useState("service_record");
+  const [externalProcessingConsent, setExternalProcessingConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   async function refreshSnapshot(caseId?: string) {
@@ -90,17 +91,30 @@ function App() {
   async function handleDocumentUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file || !snapshot) return;
+    if (!externalProcessingConsent) {
+      setNotice("Confirm Gemini document processing before uploading.");
+      event.target.value = "";
+      return;
+    }
     setUploading(true);
     try {
-      const res = await uploadDocument(file, docType, snapshot.case.id);
+      const res = await uploadDocument(file, docType, snapshot.case.id, externalProcessingConsent);
       if (res.snapshot) {
         setSnapshot(res.snapshot);
       }
       setNotice(res.message);
     } finally {
       setUploading(false);
+      setExternalProcessingConsent(false);
       event.target.value = "";
     }
+  }
+
+  async function handleDocumentConfirmation(documentId: string) {
+    if (!snapshot) return;
+    const result = await confirmDocument(documentId, snapshot.case.id);
+    if (result.snapshot) setSnapshot(result.snapshot);
+    setNotice(result.message);
   }
 
   const claims = snapshot?.claims ?? [];
@@ -111,6 +125,12 @@ function App() {
   const openIssues = issues.filter((i) => i.resolution_status === "OPEN");
   const pendingActions = actions.filter((a) => a.status !== "DONE");
   const selectedClaim = claims.find((c) => c.id === selectedClaimId) ?? claims[0] ?? null;
+  const profileInitials = (snapshot?.profile.display_name ?? "Applicant")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
 
   const languageLabels: Record<PreferredLanguage, string> = {
     en: "English",
@@ -191,9 +211,9 @@ function App() {
           </div>
         </div>
         <div className="profile-row">
-          <span className="avatar">AK</span>
+          <span className="avatar">{profileInitials}</span>
           <span className="profile-copy">
-            <strong>{snapshot?.profile.display_name ?? "Arjun Kumar"}</strong>
+            <strong>{snapshot?.profile.display_name ?? "Applicant"}</strong>
             <small>Case v{snapshot?.case.version ?? 1}</small>
           </span>
           <MoreHorizontal size={19} />
@@ -230,7 +250,7 @@ function App() {
               <Bell size={18} />
               {openIssues.length > 0 && <i />}
             </button>
-            <span className="top-avatar">AK</span>
+            <span className="top-avatar">{profileInitials}</span>
           </div>
         </header>
 
@@ -243,7 +263,7 @@ function App() {
               <h1>
                 {view === "Overview" ? (
                   <>
-                    Good morning, {snapshot?.profile.display_name.split(" ")[0] ?? "Arjun"}{" "}
+                    Welcome, {snapshot?.profile.display_name.split(" ")[0] ?? "there"}{" "}
                     <span className="wave">✳</span>
                   </>
                 ) : (
@@ -251,9 +271,7 @@ function App() {
                 )}
               </h1>
               <p className="welcome-subtitle">
-                {snapshot?.is_contract_preview
-                  ? "Connected to API contract preview. Teammate domain modules will plug in seamlessly."
-                  : "Synchronized with live backend case state."}
+                Synchronized with live backend case state.
               </p>
             </div>
             <button className="outline-button" onClick={() => refreshSnapshot(snapshot?.case.id)}>
@@ -544,10 +562,15 @@ function App() {
                 </div>
                 <div className="upload-bar">
                   <select value={docType} onChange={(e) => setDocType(e.target.value)} aria-label="Document type">
-                    <option value="AADHAAR_CARD">Aadhaar Card (Synthetic)</option>
-                    <option value="EPF_SERVICE_RECORD">EPF Service Record</option>
-                    <option value="JOINT_DECLARATION">Corrected Joint Declaration</option>
+                    <option value="identity_proof">Identity proof</option>
+                    <option value="service_record">Employment service record (including corrected copy)</option>
+                    <option value="retirement_order">Retirement order</option>
+                    <option value="correction_proof">Correction proof</option>
                   </select>
+                  <label>
+                    <input type="checkbox" checked={externalProcessingConsent} onChange={(e) => setExternalProcessingConsent(e.target.checked)} />
+                    Send this document to Gemini for extraction
+                  </label>
                   <label className="small-add" style={{ cursor: "pointer" }}>
                     <Upload size={14} /> {uploading ? "Uploading…" : "Upload document"}
                     <input
@@ -581,6 +604,11 @@ function App() {
                         <p>
                           {doc.extracted_field_summaries.map((f) => `${f.field}: ${f.value}`).join(" · ")}
                         </p>
+                        {doc.verification_status === "AWAITING_REVIEW" && (
+                          <button className="text-button" onClick={() => handleDocumentConfirmation(doc.id)}>
+                            Confirm reviewed fields
+                          </button>
+                        )}
                       </div>
                     </article>
                   ))}
