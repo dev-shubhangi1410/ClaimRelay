@@ -14,7 +14,10 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field
 
+from api.provider_resolver import ProviderAttempt, ProviderFailure, ProvidersExhausted, resolve_provider
+
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 ALLOWED_INTENTS = {
     "create_case",
@@ -64,7 +67,7 @@ class ParsedIntent(BaseModel):
     clarification_question: str | None = None
     requires_confirmation: bool = False
     confirmation_summary: str | None = None
-    parser_source: Literal["gemini", "local_fallback"] = "gemini"
+    parser_source: Literal["gemini", "groq", "local_fallback"] = "gemini"
 
 
 class IntentParserError(Exception):
@@ -243,8 +246,9 @@ def parse_user_intent(
     snapshot: dict[str, Any],
 ) -> ParsedIntent:
     """Parse finalized user utterance into a validated ParsedIntent."""
-    api_key = _gemini_api_key()
-    if not api_key:
+    gemini_key = _gemini_api_key()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not gemini_key and not groq_key:
         return _local_fallback_parse(text=text, context=context, snapshot=snapshot)
 
     model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
@@ -338,22 +342,66 @@ def parse_user_intent(
         },
     }
 
-    try:
-        with httpx.Client(timeout=20.0) as client:
-            resp = client.post(url, headers={"x-goog-api-key": api_key}, json=body)
-    except httpx.HTTPError as exc:
-        raise IntentParserError("PROVIDER_UNAVAILABLE", "Could not reach Gemini intent parser.") from exc
-
-    if resp.status_code >= 400:
-        raise IntentParserError("PROVIDER_UNAVAILABLE", f"Gemini returned status {resp.status_code}.")
-
-    try:
-        data = resp.json()
-        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+    def validated(raw_text: str, provider: str) -> ParsedIntent:
         parsed_raw = json.loads(raw_text)
+        if not isinstance(parsed_raw, dict):
+            raise ValueError("Expected a JSON intent object")
         facts_str = parsed_raw.pop("extracted_facts_json", "{}") or "{}"
         parsed_raw["extracted_facts"] = json.loads(facts_str) if isinstance(facts_str, str) else {}
-        parsed_raw["parser_source"] = "gemini"
+        parsed_raw["parser_source"] = provider
         return ParsedIntent.model_validate(parsed_raw)
-    except Exception as exc:
-        raise IntentParserError("MALFORMED_LLM_RESPONSE", "Could not parse structured intent from model response.") from exc
+
+    def gemini_attempt() -> ParsedIntent:
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.post(url, headers={"x-goog-api-key": gemini_key}, json=body)
+            if response.status_code >= 400:
+                raise ProviderFailure()
+            raw_text = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return validated(raw_text, "gemini")
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, ProviderFailure) as exc:
+            raise ProviderFailure() from exc
+
+    def groq_attempt() -> ParsedIntent:
+        instruction = (
+            system_prompt + "\nReturn one JSON object with keys intent, preferred_language, "
+            "needs_clarification, requires_confirmation, and relevant optional fields: "
+            "confidence, extracted_facts_json (a JSON object encoded as a string), claim_id, "
+            "entitlement_hint, action_id, issue_id, reason, target_status, target_view, "
+            "clarification_field, clarification_question, confirmation_summary."
+        )
+        request_body = {
+            "model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip() or "qwen/qwen3.8-27b",
+            "messages": [
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0,
+            "max_completion_tokens": 1024,
+        }
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.post(
+                    GROQ_CHAT_URL,
+                    headers={"Authorization": f"Bearer {groq_key}"},
+                    json=request_body,
+                )
+            if response.status_code >= 400:
+                raise ProviderFailure()
+            raw_text = response.json()["choices"][0]["message"]["content"]
+            return validated(raw_text, "groq")
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, ProviderFailure) as exc:
+            raise ProviderFailure() from exc
+
+    try:
+        _, parsed = resolve_provider([
+            ProviderAttempt("gemini", bool(gemini_key), gemini_attempt),
+            ProviderAttempt("groq", bool(groq_key), groq_attempt),
+        ])
+        return parsed
+    except ProvidersExhausted as exc:
+        raise IntentParserError(
+            "PROVIDER_UNAVAILABLE",
+            "The configured AI providers could not process this request. Please try again shortly.",
+        ) from exc

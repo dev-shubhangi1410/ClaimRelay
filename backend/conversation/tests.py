@@ -10,6 +10,11 @@ class ConversationTurnTests(TestCase):
     def setUp(self):
         self.client = APIClient()
 
+    def test_initial_case_snapshot_has_null_safe_conversation_state(self):
+        snapshot = self.client.get("/api/case/").json()
+        self.assertIsNone(snapshot["conversation"]["id"])
+        self.assertEqual(snapshot["conversation"]["preferred_language"], snapshot["profile"]["preferred_language"])
+
     def test_generic_ai_key_is_not_used_as_gemini_key(self):
         from conversation.intent_parser import _gemini_api_key
 
@@ -17,7 +22,7 @@ class ConversationTurnTests(TestCase):
             self.assertEqual(_gemini_api_key(), "")
 
     def test_idempotency_and_confirmation_flow(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "AI_API_KEY": ""}, clear=False):
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""}, clear=False):
             turn_id = str(uuid4())
             resp1 = self.client.post(
                 "/api/conversation/turn/",

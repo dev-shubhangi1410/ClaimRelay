@@ -34,6 +34,9 @@ export async function sendConversationTurn(
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(payload),
   });
+  if (!res.headers.get("content-type")?.includes("application/json")) {
+    throw new Error(`Conversation service returned HTTP ${res.status}. Check the Django backend.`);
+  }
   return (await res.json()) as ConversationTurnResponse;
 }
 

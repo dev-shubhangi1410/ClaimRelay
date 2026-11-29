@@ -92,7 +92,7 @@ function App() {
     const file = event.target.files?.[0];
     if (!file || !snapshot) return;
     if (!externalProcessingConsent) {
-      setNotice("Confirm Gemini document processing before uploading.");
+      setNotice("Confirm external AI document processing before uploading.");
       event.target.value = "";
       return;
     }
@@ -569,7 +569,7 @@ function App() {
                   </select>
                   <label>
                     <input type="checkbox" checked={externalProcessingConsent} onChange={(e) => setExternalProcessingConsent(e.target.checked)} />
-                    Send this document to Gemini for extraction
+                    Send this document to Gemini or GroqCloud for extraction
                   </label>
                   <label className="small-add" style={{ cursor: "pointer" }}>
                     <Upload size={14} /> {uploading ? "Uploading…" : "Upload document"}

@@ -60,6 +60,9 @@ class ClaimWorkflowTests(TestCase):
 
     def setUp(self):
         self.client = APIClient()
+        self.provider_order = patch.dict(os.environ, {"AI_PROVIDER": "gemini"})
+        self.provider_order.start()
+        self.addCleanup(self.provider_order.stop)
 
     def test_seed_has_two_blocked_claims_and_one_shared_prerequisite(self):
         snapshot = self.client.get("/api/case/").json()
@@ -224,7 +227,7 @@ class ClaimWorkflowTests(TestCase):
         self.assertEqual(response.json()["error"]["code"], "EXTERNAL_PROCESSING_CONSENT_REQUIRED")
         self.assertEqual(Document.objects.filter(case=self.case).count(), before)
 
-    @patch.dict(os.environ, {"GEMINI_API_KEY": ""})
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""})
     def test_missing_gemini_key_keeps_app_startable_and_reports_provider_unavailable(self):
         response = self.client.post(
             "/api/documents/upload/",
