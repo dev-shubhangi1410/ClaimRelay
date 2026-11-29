@@ -116,7 +116,7 @@ Optionally identify upcoming policy maturities, missing nominations, document in
 
 Use a modular monolith for the MVP with clearly separated domain services.
 
-**Frontend:** React with Vite, TypeScript, Tailwind CSS, shadcn/ui. Use browser MediaRecorder for captured audio and the Web Speech API as an emergency fallback.
+**Frontend:** React, TypeScript, Tailwind CSS, shadcn/ui. Use browser MediaRecorder for captured audio and the Web Speech API as an emergency fallback.
 
 **Backend:** Django with Django REST Framework for the API. Use Django ORM for persistence and DRF serializers for request/response validation.
 

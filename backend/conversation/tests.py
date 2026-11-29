@@ -1,0 +1,70 @@
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+
+class ConversationTurnTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_idempotency_and_confirmation_flow(self):
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "AI_API_KEY": ""}, clear=False):
+            turn_id = str(uuid4())
+            resp1 = self.client.post(
+                "/api/conversation/turn/",
+                {
+                    "conversation_id": None,
+                    "case_id": None,
+                    "client_turn_id": turn_id,
+                    "text": "My pension application was rejected due to employer mismatch",
+                    "input_source": "speech",
+                    "expected_case_version": 1,
+                    "confirmation": None,
+                },
+                format="json",
+            )
+            self.assertEqual(resp1.status_code, 200)
+            data1 = resp1.json()
+            self.assertEqual(data1["status"], "confirmation_required")
+            self.assertIsNotNone(data1["confirmation"]["pending_id"])
+
+            # Idempotent retry returns identical payload
+            resp_retry = self.client.post(
+                "/api/conversation/turn/",
+                {
+                    "conversation_id": data1["snapshot"]["conversation"]["id"],
+                    "case_id": data1["snapshot"]["case"]["id"],
+                    "client_turn_id": turn_id,
+                    "text": "My pension application was rejected due to employer mismatch",
+                    "input_source": "speech",
+                    "expected_case_version": 1,
+                    "confirmation": None,
+                },
+                format="json",
+            )
+            self.assertEqual(resp_retry.status_code, 200)
+            self.assertEqual(resp_retry.json()["turn_id"], data1["turn_id"])
+
+            # Confirm the pending action
+            resp_confirm = self.client.post(
+                "/api/conversation/turn/",
+                {
+                    "conversation_id": data1["snapshot"]["conversation"]["id"],
+                    "case_id": data1["snapshot"]["case"]["id"],
+                    "client_turn_id": str(uuid4()),
+                    "text": "",
+                    "input_source": "manual",
+                    "expected_case_version": 1,
+                    "confirmation": {
+                        "pending_id": data1["confirmation"]["pending_id"],
+                        "accepted": True,
+                    },
+                },
+                format="json",
+            )
+            self.assertEqual(resp_confirm.status_code, 200)
+            data2 = resp_confirm.json()
+            self.assertEqual(data2["status"], "completed")
+            self.assertGreater(data2["snapshot"]["case"]["version"], 1)

@@ -1,0 +1,359 @@
+"""Gemini structured intent parser with deterministic local fallback.
+
+Supports English, Hindi, and Hinglish utterances. Never invents claim amounts,
+eligibility conclusions, or unstated personal facts.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, Field
+
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+ALLOWED_INTENTS = {
+    "create_case",
+    "answer_clarification",
+    "discover_entitlements",
+    "get_claim_status",
+    "explain_document_issue",
+    "get_blockers",
+    "get_next_actions",
+    "resolve_action",
+    "prepare_application",
+    "report_rejection",
+    "update_claim_status",
+    "confirm_action",
+    "navigate",
+}
+
+
+class ParsedIntent(BaseModel):
+    intent: Literal[
+        "create_case",
+        "answer_clarification",
+        "discover_entitlements",
+        "get_claim_status",
+        "explain_document_issue",
+        "get_blockers",
+        "get_next_actions",
+        "resolve_action",
+        "prepare_application",
+        "report_rejection",
+        "update_claim_status",
+        "confirm_action",
+        "navigate",
+    ]
+    preferred_language: Literal["en", "hi", "hinglish"] = "en"
+    confidence: float = 0.8
+    extracted_facts: dict[str, Any] = Field(default_factory=dict)
+    claim_id: str | None = None
+    entitlement_hint: str | None = None
+    action_id: str | None = None
+    issue_id: str | None = None
+    reason: str | None = None
+    target_status: str | None = None
+    target_view: Literal["overview", "claims", "actions", "documents", "timeline", "workspace"] | None = None
+    needs_clarification: bool = False
+    clarification_field: str | None = None
+    clarification_question: str | None = None
+    requires_confirmation: bool = False
+    confirmation_summary: str | None = None
+    parser_source: Literal["gemini", "local_fallback"] = "gemini"
+
+
+class IntentParserError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _gemini_api_key() -> str:
+    return (os.getenv("GEMINI_API_KEY") or os.getenv("AI_API_KEY") or "").strip()
+
+
+def _detect_language(text: str) -> Literal["en", "hi", "hinglish"]:
+    if re.search(r"[\u0900-\u097F]", text):
+        return "hi"
+    hinglish_markers = ("mera", "meri", "nahi", "kya", "hai", "kaise", "karna", "hua", "bhai", "pension", "abhi")
+    lower = text.lower()
+    if sum(1 for w in hinglish_markers if re.search(rf"\b{w}\b", lower)) >= 2:
+        return "hinglish"
+    return "en"
+
+
+def _local_fallback_parse(
+    *,
+    text: str,
+    context: dict[str, Any],
+    snapshot: dict[str, Any],
+) -> ParsedIntent:
+    """Deterministic keyword/pattern parser when no Gemini API key is configured."""
+    lower = text.lower().strip()
+    lang = _detect_language(text)
+    claims = snapshot.get("claims") or []
+    actions = snapshot.get("actions") or []
+
+    entitlement_hint = None
+    if "eps" in lower or "pension" in lower:
+        entitlement_hint = "EPS_PENSION"
+    elif "epf" in lower or "pf" in lower or "provident" in lower:
+        entitlement_hint = "EPF_SETTLEMENT"
+
+    matched_claim_id = context.get("active_claim_id")
+    if entitlement_hint:
+        for c in claims:
+            if entitlement_hint in (c.get("entitlement_code") or "").upper():
+                matched_claim_id = c.get("id")
+                break
+
+    # If answering an active clarification question
+    if context.get("missing_field"):
+        return ParsedIntent(
+            intent="answer_clarification",
+            preferred_language=lang,
+            extracted_facts={context["missing_field"]: text.strip()},
+            claim_id=matched_claim_id,
+            parser_source="local_fallback",
+        )
+
+    # Rejection reporting
+    if any(k in lower for k in ("reject", "rejected", "declined", "returned", "namanzoor", "wapas")):
+        reason = text.strip()
+        if len(reason) < 12 or reason.lower() in ("my claim was rejected", "rejected", "pension rejected"):
+            return ParsedIntent(
+                intent="report_rejection",
+                preferred_language=lang,
+                claim_id=matched_claim_id,
+                entitlement_hint=entitlement_hint,
+                needs_clarification=True,
+                clarification_field="rejection_reason",
+                clarification_question="What reason did the office give for the rejection?",
+                parser_source="local_fallback",
+            )
+        return ParsedIntent(
+            intent="report_rejection",
+            preferred_language=lang,
+            claim_id=matched_claim_id,
+            entitlement_hint=entitlement_hint,
+            reason=reason,
+            requires_confirmation=True,
+            confirmation_summary=f"Record rejection for {entitlement_hint or 'your claim'} with reason: '{reason}'.",
+            parser_source="local_fallback",
+        )
+
+    # Application preparation
+    if any(k in lower for k in ("prepare", "draft", "application", "form 19", "form 10d", "apply", "export")):
+        return ParsedIntent(
+            intent="prepare_application",
+            preferred_language=lang,
+            claim_id=matched_claim_id,
+            entitlement_hint=entitlement_hint,
+            requires_confirmation=True,
+            confirmation_summary=f"Prepare the downloadable application draft for {entitlement_hint or 'the selected claim'}.",
+            parser_source="local_fallback",
+        )
+
+    # Document issue explanation
+    if any(k in lower for k in ("mismatch", "discrepancy", "document", "name", "aadhaar", "issue")):
+        return ParsedIntent(
+            intent="explain_document_issue",
+            preferred_language=lang,
+            claim_id=matched_claim_id,
+            parser_source="local_fallback",
+        )
+
+    # Blockers / next actions / pending summary
+    if any(k in lower for k in ("blocker", "blocked", "stuck", "rok", "ruka")):
+        return ParsedIntent(
+            intent="get_blockers",
+            preferred_language=lang,
+            claim_id=matched_claim_id,
+            parser_source="local_fallback",
+        )
+
+    if any(k in lower for k in ("pending", "next", "what remains", "kya bacha", "action", "todo")):
+        return ParsedIntent(
+            intent="get_next_actions",
+            preferred_language=lang,
+            claim_id=matched_claim_id,
+            parser_source="local_fallback",
+        )
+
+    # Navigation
+    if any(k in lower for k in ("open documents", "show documents", "go to documents")):
+        return ParsedIntent(intent="navigate", preferred_language=lang, target_view="documents", parser_source="local_fallback")
+    if any(k in lower for k in ("open timeline", "show activity", "history")):
+        return ParsedIntent(intent="navigate", preferred_language=lang, target_view="timeline", parser_source="local_fallback")
+    if any(k in lower for k in ("open dashboard", "show claims", "all claims")):
+        return ParsedIntent(intent="navigate", preferred_language=lang, target_view="claims", parser_source="local_fallback")
+
+    # Retirement / entitlement discovery
+    if any(k in lower for k in ("retire", "retired", "retirement", "discover", "eligible", "service", "years", "pf", "pension")):
+        facts: dict[str, Any] = {"life_event": "retirement"}
+        years_match = re.search(r"(\d{1,2})\s*(?:years|yrs|saal)", lower)
+        if years_match:
+            facts["service_years"] = int(years_match.group(1))
+        if "mismatch" in lower or "name differs" in lower or "alag" in lower:
+            facts["name_mismatch_reported"] = True
+
+        if "service_years" not in facts and not context.get("confirmed_facts", {}).get("service_years"):
+            return ParsedIntent(
+                intent="discover_entitlements",
+                preferred_language=lang,
+                extracted_facts=facts,
+                needs_clarification=True,
+                clarification_field="service_years",
+                clarification_question="How many years of pensionable service did you complete before retiring?",
+                parser_source="local_fallback",
+            )
+        return ParsedIntent(
+            intent="discover_entitlements",
+            preferred_language=lang,
+            extracted_facts=facts,
+            claim_id=matched_claim_id,
+            parser_source="local_fallback",
+        )
+
+    # Default to status summary
+    if actions:
+        return ParsedIntent(
+            intent="get_claim_status",
+            preferred_language=lang,
+            claim_id=matched_claim_id,
+            parser_source="local_fallback",
+        )
+    return ParsedIntent(
+        intent="get_next_actions",
+        preferred_language=lang,
+        parser_source="local_fallback",
+    )
+
+
+def parse_user_intent(
+    *,
+    text: str,
+    context: dict[str, Any],
+    snapshot: dict[str, Any],
+) -> ParsedIntent:
+    """Parse finalized user utterance into a validated ParsedIntent."""
+    api_key = _gemini_api_key()
+    if not api_key:
+        return _local_fallback_parse(text=text, context=context, snapshot=snapshot)
+
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    url = f"{GEMINI_BASE_URL}/{model}:generateContent?key={api_key}"
+
+    claims_summary = [
+        {
+            "id": c.get("id"),
+            "entitlement_code": c.get("entitlement_code"),
+            "title": c.get("title"),
+            "lifecycle_status": c.get("lifecycle_status"),
+            "eligibility_status": c.get("eligibility_status"),
+        }
+        for c in (snapshot.get("claims") or [])
+    ]
+    actions_summary = [
+        {"id": a.get("id"), "title": a.get("title"), "status": a.get("status")}
+        for a in (snapshot.get("actions") or [])
+    ]
+    issues_summary = [
+        {"id": i.get("id"), "field": i.get("field"), "summary": i.get("summary"), "resolution_status": i.get("resolution_status")}
+        for i in (snapshot.get("document_issues") or [])
+    ]
+
+    system_prompt = (
+        "You are ClaimRelay's structured intent parser for Indian retirement claims (EPF settlement and EPS pension).\n"
+        "Understand English, Hindi, and Hinglish.\n"
+        "Rules:\n"
+        "1. Pick exactly one intent from: create_case, answer_clarification, discover_entitlements, "
+        "get_claim_status, explain_document_issue, get_blockers, get_next_actions, resolve_action, "
+        "prepare_application, report_rejection, update_claim_status, confirm_action, navigate.\n"
+        "2. Never invent claim amounts, eligibility, or personal facts not explicitly stated by the user.\n"
+        "3. Ask AT MOST ONE clarification question if a required fact is missing (set needs_clarification=true).\n"
+        "4. Set requires_confirmation=true and a concise confirmation_summary for consequential mutations "
+        "(report_rejection, update_claim_status, resolve_action, prepare_application).\n"
+        "5. Return ONLY valid JSON matching the schema."
+    )
+
+    user_prompt = json.dumps(
+        {
+            "utterance": text,
+            "conversation_context": {
+                "active_claim_id": context.get("active_claim_id"),
+                "preferred_language": context.get("preferred_language"),
+                "confirmed_facts": context.get("confirmed_facts"),
+                "missing_field": context.get("missing_field"),
+                "next_question": context.get("next_question"),
+                "recent_turns": context.get("recent_turns", [])[-4:],
+            },
+            "case_state": {
+                "claims": claims_summary,
+                "actions": actions_summary,
+                "document_issues": issues_summary,
+            },
+        },
+        ensure_ascii=False,
+    )
+
+    body = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "intent": {"type": "STRING", "enum": sorted(ALLOWED_INTENTS)},
+                    "preferred_language": {"type": "STRING", "enum": ["en", "hi", "hinglish"]},
+                    "confidence": {"type": "NUMBER"},
+                    "extracted_facts_json": {"type": "STRING"},
+                    "claim_id": {"type": "STRING", "nullable": True},
+                    "entitlement_hint": {"type": "STRING", "nullable": True},
+                    "action_id": {"type": "STRING", "nullable": True},
+                    "issue_id": {"type": "STRING", "nullable": True},
+                    "reason": {"type": "STRING", "nullable": True},
+                    "target_status": {"type": "STRING", "nullable": True},
+                    "target_view": {
+                        "type": "STRING",
+                        "enum": ["overview", "claims", "actions", "documents", "timeline", "workspace"],
+                        "nullable": True,
+                    },
+                    "needs_clarification": {"type": "BOOLEAN"},
+                    "clarification_field": {"type": "STRING", "nullable": True},
+                    "clarification_question": {"type": "STRING", "nullable": True},
+                    "requires_confirmation": {"type": "BOOLEAN"},
+                    "confirmation_summary": {"type": "STRING", "nullable": True},
+                },
+                "required": ["intent", "preferred_language", "needs_clarification", "requires_confirmation"],
+            },
+        },
+    }
+
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(url, json=body)
+    except httpx.HTTPError as exc:
+        raise IntentParserError("PROVIDER_UNAVAILABLE", "Could not reach Gemini intent parser.") from exc
+
+    if resp.status_code >= 400:
+        raise IntentParserError("PROVIDER_UNAVAILABLE", f"Gemini returned status {resp.status_code}.")
+
+    try:
+        data = resp.json()
+        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+        parsed_raw = json.loads(raw_text)
+        facts_str = parsed_raw.pop("extracted_facts_json", "{}") or "{}"
+        parsed_raw["extracted_facts"] = json.loads(facts_str) if isinstance(facts_str, str) else {}
+        parsed_raw["parser_source"] = "gemini"
+        return ParsedIntent.model_validate(parsed_raw)
+    except Exception as exc:
+        raise IntentParserError("MALFORMED_LLM_RESPONSE", "Could not parse structured intent from model response.") from exc
