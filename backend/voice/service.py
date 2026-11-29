@@ -151,11 +151,11 @@ def synthesize_speech(*, text: str, language: str = "en") -> SynthesisResult:
             status_code=503,
         )
 
-    model = os.getenv("SARVAM_TTS_MODEL", "bulbul:v2").strip() or "bulbul:v2"
-    speaker = os.getenv("SARVAM_TTS_SPEAKER", "anushka").strip() or "anushka"
+    model = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3").strip() or "bulbul:v3"
+    speaker = os.getenv("SARVAM_TTS_SPEAKER", "priya").strip() or "priya"
     target_lang = _normalize_sarvam_language(language)
 
-    # Sarvam TTS supports up to 500 chars per input chunk for bulbul:v2; keep concise.
+    # Keep spoken responses concise for the voice dock.
     bounded_text = cleaned[:500]
 
     headers = {
@@ -163,8 +163,8 @@ def synthesize_speech(*, text: str, language: str = "en") -> SynthesisResult:
         "Content-Type": "application/json",
     }
     body = {
-        "inputs": [bounded_text],
-        "target_language_code": target_lang,
+        "text": bounded_text,
+        "language_code": target_lang,
         "speaker": speaker,
         "model": model,
         "enable_preprocessing": True,

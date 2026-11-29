@@ -10,6 +10,12 @@ class ConversationTurnTests(TestCase):
     def setUp(self):
         self.client = APIClient()
 
+    def test_generic_ai_key_is_not_used_as_gemini_key(self):
+        from conversation.intent_parser import _gemini_api_key
+
+        with patch.dict("os.environ", {"AI_API_KEY": "other-provider-key", "GEMINI_API_KEY": ""}):
+            self.assertEqual(_gemini_api_key(), "")
+
     def test_idempotency_and_confirmation_flow(self):
         with patch.dict("os.environ", {"GEMINI_API_KEY": "", "AI_API_KEY": ""}, clear=False):
             turn_id = str(uuid4())
