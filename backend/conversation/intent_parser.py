@@ -75,7 +75,7 @@ class IntentParserError(Exception):
 
 
 def _gemini_api_key() -> str:
-    return (os.getenv("GEMINI_API_KEY") or os.getenv("AI_API_KEY") or "").strip()
+    return os.getenv("GEMINI_API_KEY", "").strip()
 
 
 def _detect_language(text: str) -> Literal["en", "hi", "hinglish"]:
@@ -247,8 +247,8 @@ def parse_user_intent(
     if not api_key:
         return _local_fallback_parse(text=text, context=context, snapshot=snapshot)
 
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-    url = f"{GEMINI_BASE_URL}/{model}:generateContent?key={api_key}"
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    url = f"{GEMINI_BASE_URL}/{model}:generateContent"
 
     claims_summary = [
         {
@@ -340,7 +340,7 @@ def parse_user_intent(
 
     try:
         with httpx.Client(timeout=20.0) as client:
-            resp = client.post(url, json=body)
+            resp = client.post(url, headers={"x-goog-api-key": api_key}, json=body)
     except httpx.HTTPError as exc:
         raise IntentParserError("PROVIDER_UNAVAILABLE", "Could not reach Gemini intent parser.") from exc
 
