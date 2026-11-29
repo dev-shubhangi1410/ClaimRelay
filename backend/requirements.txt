@@ -1,0 +1,9 @@
+# Core API and persistence dependencies. Keep STT/AI provider SDKs optional until
+# a provider adapter is implemented; missing provider credentials must not block startup.
+Django>=5.2,<5.3
+djangorestframework>=3.16,<3.17
+django-cors-headers>=4.9,<5
+dj-database-url>=2.3,<3
+psycopg[binary]>=3.2,<4
+python-dotenv>=1.1,<2
+supabase>=2.24,<3
