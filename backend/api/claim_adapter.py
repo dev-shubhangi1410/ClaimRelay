@@ -56,6 +56,13 @@ def display_snapshot(raw):
         }
         for action in raw["actions"]
     ]
+    snapshot["conversation"] = raw.get("conversation") or {
+        "id": None,
+        "active_claim_id": None,
+        "next_question": None,
+        "pending_confirmation_summary": None,
+        "preferred_language": raw["profile"]["preferred_language"],
+    }
     return snapshot
 
 

@@ -10,6 +10,11 @@ class ConversationTurnTests(TestCase):
     def setUp(self):
         self.client = APIClient()
 
+    def test_initial_case_snapshot_has_null_safe_conversation_state(self):
+        snapshot = self.client.get("/api/case/").json()
+        self.assertIsNone(snapshot["conversation"]["id"])
+        self.assertEqual(snapshot["conversation"]["preferred_language"], snapshot["profile"]["preferred_language"])
+
     def test_generic_ai_key_is_not_used_as_gemini_key(self):
         from conversation.intent_parser import _gemini_api_key
 

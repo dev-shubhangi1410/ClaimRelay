@@ -132,9 +132,10 @@ export function VoiceDock({
   ) {
     setDockState("processing");
     setErrorMessage(null);
+    let res: ConversationTurnResponse;
     try {
-      const res = await sendConversationTurn({
-        conversation_id: snapshot?.conversation.id ?? null,
+      res = await sendConversationTurn({
+        conversation_id: snapshot?.conversation?.id ?? null,
         case_id: snapshot?.case.id ?? null,
         client_turn_id: createUuid(),
         text: textToSend,
@@ -142,11 +143,13 @@ export function VoiceDock({
         expected_case_version: snapshot?.case.version ?? null,
         confirmation: confirmationDecision ?? null,
       });
-      applyTurnResponse(res);
-    } catch {
-      setErrorMessage("Could not reach the conversation service. Your transcript is preserved.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not reach the conversation service.";
+      setErrorMessage(`${message} Your transcript is preserved.`);
       setDockState("error");
+      return;
     }
+    applyTurnResponse(res);
   }
 
   async function startRecording() {
