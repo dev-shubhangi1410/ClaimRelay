@@ -121,6 +121,8 @@ def _local_facts(text: str) -> dict[str, Any]:
     if age:
         facts["age_years"] = int(age.group(1))
     service = re.search(r"\b(\d{1,2})\s*(?:years|yrs|saal)\s+(?:of\s+)?(?:pensionable\s+|eligible\s+|eps\s+)?service\b", lower)
+    if not service:
+        service = re.search(r"\b(?:eps\s+)?(?:eligible\s+|pensionable\s+)?service\s+(?:is|of)\s+(\d{1,2})\s*(?:years|yrs|saal)?\b", lower)
     if service:
         facts["eps_eligible_service_years"] = int(service.group(1))
     if re.search(r"\b(?:left|ended|quit)\s+(?:my\s+)?(?:covered\s+)?(?:employment|service|job)\b", lower):

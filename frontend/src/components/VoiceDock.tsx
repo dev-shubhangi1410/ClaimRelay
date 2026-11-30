@@ -352,6 +352,7 @@ export function VoiceDock({
         )}
 
         <input
+          id="voice-transcript-input"
           type="text"
           value={transcript}
           onChange={(e) => {

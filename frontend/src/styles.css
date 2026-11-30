@@ -1318,6 +1318,36 @@ button {
   background: #eaf4ee;
   color: #256a52;
 }
+.entry-panel { padding: 22px; margin-bottom: 18px; }
+.entry-panel h2 { margin: 6px 0 14px; }
+.entry-panel > p { color: #64736a; font-size: 13px; line-height: 1.5; margin: 14px 0 0; }
+.entry-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.entry-option { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px; text-align: left; background: #f8fbf8; border: 1px solid #dce9df; border-radius: 12px; color: #225c45; cursor: pointer; }
+.entry-option strong { font-size: 15px; }
+.entry-option span { color: #617269; font-size: 12px; line-height: 1.45; }
+.entry-option:hover { border-color: #79ad8b; background: #f0f8f1; }
+.demo-banner { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; margin-bottom: 16px; border: 1px solid #e4c98d; border-radius: 12px; background: #fff8e9; }
+.demo-banner strong { color: #775315; font-size: 12px; letter-spacing: .5px; }
+.demo-banner p { margin: 5px 0 0; color: #725f3b; font-size: 12px; }
+.demo-banner button, .demo-correction button { border: 1px solid #bc9151; border-radius: 8px; background: #fff; color: #70511e; padding: 9px 12px; cursor: pointer; white-space: nowrap; }
+.next-step-card { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; padding: 20px 22px; border: 1px solid #bedbc5; border-radius: 14px; background: #f3faf4; }
+.next-step-card h2 { margin: 5px 0; font-size: 18px; color: #23563a; }
+.next-step-card p { margin: 0; color: #4d6255; font-size: 13px; line-height: 1.45; }
+.next-step-card small { display: block; margin-top: 7px; color: #8c5c2e; }
+.next-step-card button { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 8px; background: #317650; color: #fff; padding: 11px 14px; cursor: pointer; white-space: nowrap; }
+.history-disclosure { padding-bottom: 12px; }
+.history-disclosure summary, .resolved-issues summary { cursor: pointer; color: #286b4f; font-weight: 700; font-size: 13px; padding: 10px 0; }
+.history-disclosure .timeline-list { padding: 8px 0 0; }
+.resolved-issues { border-top: 1px solid #edf1ed; margin: 0 18px 12px; }
+.resolved-issues .action-list { padding: 0; }
+.issue-open .action-check { background: #fff1df; border-color: #e2b97e; color: #97571d; font-weight: 800; }
+.empty-issues { padding: 14px 0; color: #5e7565; font-size: 12px; }
+.demo-correction { padding: 0 18px 14px; }
+.demo-correction p { color: #725f3b; font-size: 12px; line-height: 1.4; }
+@media (max-width: 700px) {
+  .entry-options { grid-template-columns: 1fr; }
+  .demo-banner, .next-step-card { align-items: stretch; flex-direction: column; }
+}
 .upload-bar {
   display: flex;
   align-items: center;

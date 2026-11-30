@@ -25,6 +25,21 @@ class EligibilityResult:
     sources: list[dict[str, str]]
 
 
+def eligibility_next_step(entitlement_code: str, facts: dict[str, Any], reason: str) -> str:
+    """Explain the exact confirmed facts still needed before a draft is possible."""
+    fields = (
+        (("age_years", "your age"), ("left_service", "whether covered employment has ended"), ("retirement_reason", "your retirement reason"))
+        if entitlement_code == Claim.Entitlement.EPF_SETTLEMENT else
+        (("age_years", "your age"), ("eps_eligible_service_years", "your years of eligible EPS service"), ("left_service", "whether covered employment has ended"))
+    )
+    missing = [label for key, label in fields if facts.get(key) is None]
+    if missing:
+        return "Tell ClaimRelay " + ", ".join(missing) + " so this claim can be screened."
+    if facts.get("left_service") is False:
+        return "This route needs covered employment to have ended. Update that fact when it changes."
+    return reason
+
+
 def evaluate_entitlement(entitlement_code: str, facts: dict[str, Any]) -> EligibilityResult:
     """Deterministic screening. 'Potential' is not an EPFO decision or approval."""
     age = facts.get("age_years")

@@ -70,6 +70,7 @@ export interface CaseSnapshot {
   schema_version: string;
   case: {
     id: string;
+    is_demo: boolean;
     lifecycle_status: string;
     version: number;
     updated_at: string;

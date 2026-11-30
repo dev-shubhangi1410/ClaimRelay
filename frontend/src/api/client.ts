@@ -58,10 +58,26 @@ export function restoreCaseAccess(caseId: string): boolean {
   return true;
 }
 
+export function forgetSavedCase(caseId: string): void {
+  localStorage.setItem(CASES_KEY, JSON.stringify(savedCases().filter((item) => item.caseId !== caseId)));
+  if (savedCaseAccess()?.caseId === caseId) clearCaseAccess();
+}
+
 function caseHeaders(): HeadersInit {
   const access = savedCaseAccess();
   return access ? { "X-Case-Token": access.token } : {};
 }
+
+async function demoPost(path: string, withCaseToken = false): Promise<{ snapshot: CaseSnapshot; case_access_token?: string }> {
+  const res = await fetch(path, { method: "POST", headers: withCaseToken ? caseHeaders() : {} });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error?.message || `Demo action failed (${res.status}).`);
+  return body;
+}
+
+export const openDemoCase = () => demoPost("/api/demo/start/");
+export const resetDemoCase = () => demoPost("/api/demo/reset/", true);
+export const applySimulatedCorrection = () => demoPost("/api/demo/correct-service/", true);
 
 export async function fetchCaseSnapshot(caseId?: string): Promise<CaseSnapshot> {
   const url = caseId ? `/api/case/?case_id=${encodeURIComponent(caseId)}` : "/api/case/";
