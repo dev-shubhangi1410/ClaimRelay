@@ -137,8 +137,8 @@ class FreshCaseJourneyTests(TestCase):
         self.assertEqual(snapshot["conversation"]["next_question"], "What is your full name?")
         for spoken, field, value in (
             ("Asha Rao", "full_name", "Asha Rao"),
-            ("60", "age_years", 60),
-            ("28 years", "eps_eligible_service_years", 28),
+            ("sixty", "age_years", 60),
+            ("28 years.", "eps_eligible_service_years", 28),
             ("yes", "left_service", True),
             ("superannuation", "retirement_reason", "superannuation"),
         ):
@@ -148,6 +148,22 @@ class FreshCaseJourneyTests(TestCase):
             self.assertEqual(snapshot["profile"]["confirmed_facts"][field], value)
         self.assertIsNone(snapshot["conversation"]["next_question"])
         self.assertTrue(all(c["eligibility_status"] == "POTENTIALLY_ELIGIBLE" for c in snapshot["claims"]))
+        self.assertIn("open Documents", response.json()["response_text"])
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""})
+    def test_unclear_service_answer_gets_plain_language_retry(self):
+        first = self.turn("My name is Asha Rao. I retired by superannuation, I am sixty, and I left service").json()
+        self.client.credentials(HTTP_X_CASE_TOKEN=first["case_access_token"])
+        snapshot = first["snapshot"]
+        self.assertEqual(snapshot["profile"]["confirmed_facts"]["age_years"], 60)
+        self.assertEqual(snapshot["conversation"]["next_question"], "How many years of service did you complete? For example, 28 years.")
+        unclear = self.turn("a lot of years", snapshot)
+        self.assertEqual(unclear.status_code, 200, unclear.content)
+        self.assertEqual(unclear.json()["status"], "clarification_required")
+        self.assertIn("for example 28 years", unclear.json()["response_text"])
+        answer = self.turn("28 years.", unclear.json()["snapshot"])
+        self.assertEqual(answer.status_code, 200, answer.content)
+        self.assertEqual(answer.json()["snapshot"]["profile"]["confirmed_facts"]["eps_eligible_service_years"], 28)
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""})
     @patch("claims.documents._extract_with_fallback", return_value=({}, "mock"))

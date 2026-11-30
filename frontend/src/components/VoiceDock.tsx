@@ -121,7 +121,7 @@ export function VoiceDock({
     if (res.ui_action) {
       onUiAction(res.ui_action);
     }
-    setResponseText(res.response_text);
+    setResponseText(res.error ? "" : res.response_text);
 
     if (res.status === "clarification_required") {
       setClarificationQuestion(res.response_text);
@@ -172,7 +172,7 @@ export function VoiceDock({
     setMessages((current) => [
       ...current,
       ...(textToSend ? [{ role: "user" as const, text: textToSend }] : []),
-      ...(res.response_text ? [{ role: "assistant" as const, text: res.response_text }] : []),
+      ...(res.response_text && !res.error ? [{ role: "assistant" as const, text: res.response_text }] : []),
     ]);
     applyTurnResponse(res);
   }
@@ -282,7 +282,6 @@ export function VoiceDock({
         )}
 
         <div className="m-voice-bottom">
-          {clarificationQuestion && <div className="dock-callout dock-clarify" role="status"><strong>More detail needed:</strong> {clarificationQuestion}</div>}
           {pendingConfirmation && <div className="dock-callout dock-confirm" role="alertdialog" aria-label="Confirm action">
             <strong>Confirm: {pendingConfirmation.summary}</strong>
             <div className="dock-confirm-actions">
