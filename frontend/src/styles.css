@@ -14,7 +14,7 @@
 }
 body {
   margin:0;
-  min-width:360px;
+  min-width:320px;
   min-height:100vh
 }
 button,input {
@@ -43,24 +43,7 @@ button {
   gap:10px;
   padding:0 9px;
   color:#24342d;
-  text-decoration:none;
-  font-family:Manrope,sans-serif;
-  font-size:20px;
-  font-weight:800;
-  letter-spacing:-1px
-}
-.brand-mark {
-  width:30px;
-  height:30px;
-  background:#256a52;
-  color:white;
-  border-radius:10px;
-  display:grid;
-  place-items:center;
-  transform:rotate(-4deg)
-}
-.brand-dot {
-  color:#58ab82
+  text-decoration:none
 }
 .workspace-label,.section-kicker {
   font-size:10px;
