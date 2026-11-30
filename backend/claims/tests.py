@@ -75,6 +75,7 @@ class ClaimWorkflowTests(TestCase):
         self.assertEqual(len(shared[0]["affected_claim_ids"]), 2)
         self.assertEqual(len(snapshot["documents"]), 3)
 
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "GROQ_API_KEY": ""})
     @patch("claims.documents._extract_with_gemini")
     def test_corrected_service_record_resolves_both_claims_and_exports_pdf(self, extract):
         extract.return_value = {
@@ -243,6 +244,7 @@ class ClaimWorkflowTests(TestCase):
         )
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"]["code"], "PROVIDER_UNAVAILABLE")
+        self.assertIn("key not set", response.json()["error"]["message"].lower())
         self.assertEqual(Document.objects.filter(case=self.case, extraction_error="PROVIDER_UNAVAILABLE").count(), 1)
 
     @patch("google.genai.Client")

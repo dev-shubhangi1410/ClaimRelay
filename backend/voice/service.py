@@ -82,7 +82,7 @@ def transcribe_audio(
     if not api_key:
         raise VoiceProviderError(
             "PROVIDER_UNAVAILABLE",
-            "Speech-to-text is not configured on the server. Please type or dictate your message.",
+            "Speech API key not set. Please type your message instead.",
             status_code=503,
         )
 
@@ -147,7 +147,7 @@ def synthesize_speech(*, text: str, language: str = "en") -> SynthesisResult:
     if not api_key:
         raise VoiceProviderError(
             "PROVIDER_UNAVAILABLE",
-            "Speech synthesis is not configured on the server.",
+            "Speech API key not set. The response is available as text.",
             status_code=503,
         )
 

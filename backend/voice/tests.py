@@ -17,6 +17,7 @@ class VoiceEndpointTests(TestCase):
             resp = self.client.post("/api/voice/transcribe/", {"audio": audio}, format="multipart")
             self.assertEqual(resp.status_code, 503)
             self.assertEqual(resp.json()["error"]["code"], "PROVIDER_UNAVAILABLE")
+            self.assertIn("key not set", resp.json()["error"]["message"].lower())
 
     def test_synthesize_missing_key_returns_provider_unavailable(self):
         with patch.dict("os.environ", {"SARVAM_API_KEY": ""}, clear=False):
@@ -27,6 +28,7 @@ class VoiceEndpointTests(TestCase):
             )
             self.assertEqual(resp.status_code, 503)
             self.assertEqual(resp.json()["error"]["code"], "PROVIDER_UNAVAILABLE")
+            self.assertIn("key not set", resp.json()["error"]["message"].lower())
 
     @patch("voice.service.httpx.Client")
     def test_transcribe_success_with_mocked_sarvam(self, mock_client_cls):
