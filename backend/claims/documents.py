@@ -219,7 +219,7 @@ def _extract_with_fallback(content: bytes, mime_type: str, document_type: str) -
         return fields, provider
     except ProvidersExhausted as exc:
         if not exc.attempted:
-            raise UploadError("PROVIDER_UNAVAILABLE", "No document extraction provider is configured. The file was saved but not processed.", 503) from exc
+            raise UploadError("PROVIDER_UNAVAILABLE", "Document extraction API key not set. The file was saved but not processed.", 503) from exc
         raise UploadError("DOCUMENT_EXTRACTION_FAILED", "Both configured AI providers failed to extract the document. The file was saved for retry.", 502) from exc
 
 

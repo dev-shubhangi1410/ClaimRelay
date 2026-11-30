@@ -115,7 +115,7 @@ class DocumentUploadView(APIView):
 
         if document.status == Document.Status.EXTRACTION_FAILED:
             messages = {
-                "PROVIDER_UNAVAILABLE": "No AI extraction key is set. The file is retained but not processed.",
+                "PROVIDER_UNAVAILABLE": "Document extraction API key not set. The file is retained but not processed.",
                 "DOCUMENT_EXTRACTION_FAILED": "The AI providers could not extract this file. Try a clearer document.",
             }
             return _error(

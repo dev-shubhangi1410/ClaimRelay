@@ -49,6 +49,7 @@ export function VoiceDock({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [speechKeyMissing, setSpeechKeyMissing] = useState(false);
   const [lastAudioBase64, setLastAudioBase64] = useState<string | null>(null);
   const [lastAudioMime, setLastAudioMime] = useState<string>("audio/wav");
   const [messages, setMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
@@ -98,6 +99,10 @@ export function VoiceDock({
         setLastAudioMime(tts.mime_type);
         playAudioBase64(tts.audio_base64, tts.mime_type);
       } else {
+        if (tts.error?.message?.toLowerCase().includes("key not set")) {
+          setSpeechKeyMissing(true);
+          setAutoSpeak(false);
+        }
         setDockState("idle");
       }
     } catch {
@@ -295,6 +300,7 @@ export function VoiceDock({
             <button type="button" onClick={() => setAutoSpeak((value) => !value)} aria-label={autoSpeak ? "Mute spoken responses" : "Enable spoken responses"}>{autoSpeak ? <Volume2 size={16} /> : <VolumeX size={16} />}{autoSpeak ? "Voice on" : "Voice off"}</button>
             {lastAudioBase64 && <button type="button" onClick={() => playAudioBase64(lastAudioBase64, lastAudioMime)}><RotateCcw size={15} /> Replay</button>}
           </div>
+          {speechKeyMissing && <p className="m-voice-key-note">Speech API key not set. Text still works.</p>}
         </div>
       </section>
     );
@@ -341,6 +347,8 @@ export function VoiceDock({
           )}
         </div>
       </div>
+
+      {speechKeyMissing && <div className="dock-callout dock-clarify" role="status">Speech API key not set. Responses remain available as text.</div>}
 
       {clarificationQuestion && (
         <div className="dock-callout dock-clarify" role="status">

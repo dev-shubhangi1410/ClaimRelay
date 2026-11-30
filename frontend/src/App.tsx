@@ -231,7 +231,7 @@ function App() {
         acceptSnapshot(res.snapshot);
       }
       setNotice(res.message);
-      return Boolean(res.snapshot);
+      return res.ok;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Document upload failed.");
       return false;
