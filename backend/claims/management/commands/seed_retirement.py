@@ -45,25 +45,28 @@ def seeded_fields(entries: dict[str, tuple[str, str]]) -> dict:
 
 @transaction.atomic
 def seed_case() -> Case:
-    profile, _ = UserProfile.objects.get_or_create(
+    existing = Case.objects.select_related("profile").filter(demo_key="retirement").first()
+    if existing:
+        return existing
+
+    profile = UserProfile.objects.create(
         display_name="Arjun Kumar",
-        defaults={
-            "preferred_language": "en",
-            "confirmed_facts": {
-                "full_name": "Arjun Kumar",
-                "age_years": 60,
-                "eligible_service_years": 28,
-                "eps_eligible_service_years": 28,
-                "retirement_date": "2025-10-31",
-                "retirement_reason": "superannuation",
-                "left_service": True,
-            },
+        preferred_language="en",
+        confirmed_facts={
+            "full_name": "Arjun Kumar",
+            "age_years": 60,
+            "eligible_service_years": 28,
+            "eps_eligible_service_years": 28,
+            "retirement_date": "2025-10-31",
+            "retirement_reason": "superannuation",
+            "left_service": True,
         },
     )
-    case, created = Case.objects.get_or_create(
+    case = Case.objects.create(
         profile=profile,
         event_type=Case.EventType.RETIREMENT,
-        defaults={"facts": {"event_date": "2025-10-31", "scenario": "synthetic_retirement"}},
+        demo_key="retirement",
+        facts={"event_date": "2025-10-31", "scenario": "synthetic_retirement"},
     )
 
     claim_data = [
@@ -149,24 +152,61 @@ def seed_case() -> Case:
         document.size_bytes = len(pdf)
         document.save()
 
-    if created:
-        TimelineEvent.objects.create(
-            case=case,
-            event_type="case_created",
-            summary="Synthetic retirement case created with EPF and EPS claims.",
-            source="demo_seed",
-            metadata={"claim_count": len(claims)},
-        )
-        TimelineEvent.objects.create(
-            case=case,
-            event_type="eligibility_screened",
-            summary="EPF settlement and EPS pension were screened as potentially eligible from confirmed synthetic facts.",
-            source="eligibility_engine",
-        )
+    TimelineEvent.objects.create(
+        case=case,
+        event_type="case_created",
+        summary="Synthetic demo retirement case created with EPF and EPS claims.",
+        source="demo_seed",
+        metadata={"claim_count": len(claims)},
+    )
+    TimelineEvent.objects.create(
+        case=case,
+        event_type="eligibility_screened",
+        summary="EPF settlement and EPS pension were screened as potentially eligible from synthetic facts; no institution made a decision.",
+        source="demo_seed",
+    )
 
     reconcile_name_documents(case)
     recompute_case(case)
     case.version = max(case.version, 1)
+    case.save(update_fields=["version", "updated_at"])
+    return case
+
+
+@transaction.atomic
+def reset_demo() -> Case:
+    existing = Case.objects.select_related("profile").filter(demo_key="retirement").first()
+    if existing:
+        profile = existing.profile
+        existing.delete()
+        if not profile.cases.exists():
+            profile.delete()
+    return seed_case()
+
+
+@transaction.atomic
+def apply_demo_correction(case: Case) -> Case:
+    if case.demo_key != "retirement":
+        raise ValueError("Only the synthetic demo case can use this action.")
+    filename = "synthetic_corrected_service_record.pdf"
+    if case.documents.filter(original_filename=filename).exists():
+        return case
+    fields = seeded_fields({
+        "full_name": ("Arjun Kumar", "Name: Arjun Kumar"),
+        "eps_eligible_service_years": ("28", "EPS eligible service: 28 years"),
+    })
+    content = make_synthetic_pdf("Synthetic corrected service record", ["Name: Arjun Kumar", "EPS eligible service: 28 years"])
+    document = Document(
+        case=case, document_type=Document.DocumentType.SERVICE_RECORD,
+        original_filename=filename, mime_type="application/pdf", size_bytes=len(content),
+        status=Document.Status.VERIFIED, extraction_provider="synthetic_seed",
+        extracted_fields=fields,
+    )
+    document.file.save(filename, ContentFile(content), save=False)
+    document.save()
+    reconcile_name_documents(case, latest_document=document, confirmed=True)
+    recompute_case(case)
+    case.version += 1
     case.save(update_fields=["version", "updated_at"])
     return case
 

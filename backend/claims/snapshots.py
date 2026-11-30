@@ -1,5 +1,6 @@
 from .models import Action, Case, Claim, Document, DocumentIssue
-from .planning import ordered_action_graph
+from .eligibility import evaluate_entitlement
+from .planning import REQUIRED_DOCUMENTS, ordered_action_graph, preparation_guidance
 
 
 PUBLIC_FACTS = {
@@ -124,13 +125,20 @@ def case_snapshot(case: Case) -> dict:
     ]
 
     ordered_actions, cyclic_action_ids = ordered_action_graph(actions)
+    verified_types = {doc.document_type for doc in documents if doc.status == Document.Status.VERIFIED}
+    missing_documents = any(document_type not in verified_types for document_type, _ in REQUIRED_DOCUMENTS)
     action_payloads = [
         {
             "id": str(action.id),
             "code": action.code,
             "type": action.action_type,
             "title": action.title,
-            "description": action.description,
+            "description": preparation_guidance(
+                case, claim, evaluate_entitlement(claim.entitlement_code, case.profile.confirmed_facts or {}),
+                case.profile.confirmed_facts or {},
+                any(issue.status == DocumentIssue.Status.OPEN and issue.severity == DocumentIssue.Severity.BLOCKING and issue.affected_claims.filter(pk=claim.pk).exists() for issue in issues),
+                missing_documents,
+            ) if action.action_type == "prepare_application" and (claim := action.affected_claims.first()) else action.description,
             "status": action.status,
             "priority": action.priority,
             "deadline": action.deadline.isoformat() if action.deadline else None,
@@ -163,6 +171,7 @@ def case_snapshot(case: Case) -> dict:
         "schema_version": 1,
         "case": {
             "id": str(case.id),
+            "is_demo": bool(case.demo_key),
             "event_type": case.event_type,
             "lifecycle_status": case.lifecycle_status,
             "version": case.version,

@@ -2,7 +2,7 @@ from datetime import date
 
 from django.db import transaction
 
-from .eligibility import evaluate_entitlement
+from .eligibility import eligibility_next_step, evaluate_entitlement
 from .models import Action, Case, Claim, Document, DocumentIssue
 
 
@@ -11,6 +11,23 @@ REQUIRED_DOCUMENTS = (
     (Document.DocumentType.IDENTITY_PROOF, "identity proof"),
     (Document.DocumentType.SERVICE_RECORD, "employment service record"),
 )
+
+
+def preparation_guidance(case: Case, claim: Claim, result, facts: dict, has_issue: bool, missing_documents: bool) -> str:
+    if result.status != Claim.Eligibility.POTENTIAL:
+        description = eligibility_next_step(claim.entitlement_code, facts, result.reason)
+        if claim.entitlement_code == Claim.Entitlement.EPS_PENSION and facts.get("eps_eligible_service_years") is None:
+            service_record = case.documents.filter(document_type=Document.DocumentType.SERVICE_RECORD, status=Document.Status.VERIFIED).order_by("-created_at").first()
+            evidence = (service_record.extracted_fields or {}).get("eps_eligible_service_years") if service_record else None
+            value = str(evidence.get("value", "")).strip() if isinstance(evidence, dict) else ""
+            if value.isdigit() and int(value) <= 100:
+                description += f" Your verified service record shows {value} years of EPS service; confirm that value with ClaimRelay for screening."
+        return description
+    if has_issue:
+        return "Resolve the open document discrepancy before preparing this draft."
+    if missing_documents:
+        return "Upload and confirm the required identity and service documents before preparing this draft."
+    return "Open this claim and export the application draft for your review. Nothing is submitted automatically."
 
 
 def ordered_action_graph(actions: list[Action]) -> tuple[list[Action], list[str]]:
@@ -131,6 +148,10 @@ def recompute_case(case: Case) -> None:
             },
         )
         prep.affected_claims.add(claim)
+        description = preparation_guidance(case, claim, result, profile_facts, bool(blockers), missing_documents)
+        if prep.description != description:
+            prep.description = description
+            prep.save(update_fields=["description", "updated_at"])
         prerequisite_actions = document_actions + [
             action for action in issue_actions.values() if action.affected_claims.filter(pk=claim.pk).exists()
         ]

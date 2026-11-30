@@ -19,6 +19,7 @@ import {
   LifeBuoy,
   LockKeyhole,
   Menu,
+  Mic,
   MoreHorizontal,
   RefreshCw,
   ShieldCheck,
@@ -27,11 +28,28 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { clearCaseAccess, confirmDocument, downloadClaimDraft, fetchCaseSnapshot, restoreCaseAccess, saveCaseAccess, savedCaseAccess, savedCases, uploadDocument } from "./api/client";
+import { applySimulatedCorrection, clearCaseAccess, confirmDocument, downloadClaimDraft, fetchCaseSnapshot, forgetSavedCase, openDemoCase, resetDemoCase, restoreCaseAccess, saveCaseAccess, savedCaseAccess, savedCases, uploadDocument } from "./api/client";
 import { VoiceDock } from "./components/VoiceDock";
 import type { CaseSnapshot, PreferredLanguage, UiAction } from "./types/contract";
 
 type View = "Overview" | "My claims" | "Action plan" | "Documents" | "Activity";
+
+const statusLabels: Record<string, string> = {
+  ADDITIONAL_INFORMATION_REQUIRED: "Needs more information",
+  POTENTIALLY_ELIGIBLE: "Potentially eligible",
+  APPLICATION_PREPARED: "Draft prepared",
+  DISCOVERED: "Discovered",
+  BLOCKED: "Blocked",
+  READY: "Ready",
+  REJECTED: "Rejected",
+  VERIFIED: "Reviewed",
+  AWAITING_REVIEW: "Needs review",
+  name_mismatch: "Name mismatch",
+};
+
+function displayLabel(value: string): string {
+  return statusLabels[value] ?? value.replaceAll("_", " ").toLowerCase().replace(/^./, (letter) => letter.toUpperCase());
+}
 
 function App() {
   const [view, setView] = useState<View>("Overview");
@@ -46,10 +64,11 @@ function App() {
   const [externalProcessingConsent, setExternalProcessingConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dockGeneration, setDockGeneration] = useState(0);
+  const [demoBusy, setDemoBusy] = useState(false);
 
   function acceptSnapshot(next: CaseSnapshot) {
     const access = savedCaseAccess();
-    if (access?.caseId === next.case.id) saveCaseAccess(access.caseId, access.token, next.profile.display_name);
+    if (access?.caseId === next.case.id) saveCaseAccess(access.caseId, access.token, next.case.is_demo ? `Demo · ${next.profile.display_name}` : next.profile.display_name);
     setSnapshot((current) => current?.case.id === next.case.id && !next.conversation?.id
       ? { ...next, conversation: current.conversation }
       : next);
@@ -89,7 +108,60 @@ function App() {
     setLoadError(null);
     setDockGeneration((value) => value + 1);
     setView("Overview");
-    setNotice("Ready to start a new retirement case.");
+    setNotice("Ready to start your new claim.");
+    window.setTimeout(() => document.getElementById("voice-transcript-input")?.focus(), 0);
+  }
+
+  async function exploreDemo() {
+    setDemoBusy(true);
+    try {
+      const result = await openDemoCase();
+      if (!result.case_access_token) throw new Error("Demo access token was not returned.");
+      saveCaseAccess(result.snapshot.case.id, result.case_access_token, `Demo · ${result.snapshot.profile.display_name}`);
+      setDockGeneration((value) => value + 1);
+      setSelectedClaimId(result.snapshot.claims[0]?.id ?? null);
+      setView("Overview");
+      acceptSnapshot(result.snapshot);
+      setNotice("Demo case opened. All records and institutional steps here are simulated.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not open the demo case.");
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
+  async function resetDemo() {
+    if (!snapshot?.case.is_demo) return;
+    const oldId = snapshot.case.id;
+    setDemoBusy(true);
+    try {
+      const result = await resetDemoCase();
+      if (!result.case_access_token) throw new Error("Demo access token was not returned.");
+      forgetSavedCase(oldId);
+      saveCaseAccess(result.snapshot.case.id, result.case_access_token, `Demo · ${result.snapshot.profile.display_name}`);
+      setDockGeneration((value) => value + 1);
+      setSelectedClaimId(result.snapshot.claims[0]?.id ?? null);
+      setView("Overview");
+      acceptSnapshot(result.snapshot);
+      setNotice("Only the synthetic demo case was reset.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not reset the demo case.");
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
+  async function correctDemoServiceRecord() {
+    setDemoBusy(true);
+    try {
+      const result = await applySimulatedCorrection();
+      acceptSnapshot(result.snapshot);
+      setNotice("A synthetic corrected service record was added. No institutional record was changed.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not apply the simulated correction.");
+    } finally {
+      setDemoBusy(false);
+    }
   }
 
   function openSavedCase(caseId: string) {
@@ -165,8 +237,25 @@ function App() {
   const issues = snapshot?.document_issues ?? [];
   const timeline = snapshot?.timeline ?? [];
   const openIssues = issues.filter((i) => i.resolution_status === "OPEN");
+  const resolvedIssues = issues.filter((i) => i.resolution_status === "RESOLVED");
   const pendingActions = actions.filter((a) => a.status !== "DONE");
+  const nextAction = actions.find((a) => a.status === "AVAILABLE") ?? pendingActions[0] ?? null;
   const selectedClaim = claims.find((c) => c.id === selectedClaimId) ?? claims[0] ?? null;
+
+  function goToNextStep() {
+    if (!nextAction) return;
+    if (nextAction.type === "verify_required_document" || nextAction.type === "resolve_document_issue") {
+      setView("Documents");
+      return;
+    }
+    if (nextAction.type === "prepare_application" && nextAction.status === "BLOCKED") {
+      document.getElementById("voice-transcript-input")?.focus();
+      document.getElementById("voice-transcript-input")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (nextAction.affected_claim_ids[0]) setSelectedClaimId(nextAction.affected_claim_ids[0]);
+    setView("My claims");
+  }
   const profileInitials = (snapshot?.profile.display_name ?? "Applicant")
     .split(" ")
     .filter(Boolean)
@@ -242,9 +331,12 @@ function App() {
             </button>
           ))}
         </nav>
-        {snapshot && <button className="nav-item" onClick={startNewCase}>
-          <Sparkles size={18} /><span>Start another case</span>
-        </button>}
+        <button className="nav-item" onClick={startNewCase}>
+          <Sparkles size={18} /><span>Start a New Claim</span>
+        </button>
+        <button className="nav-item" onClick={exploreDemo} disabled={demoBusy}>
+          <Landmark size={18} /><span>Explore Demo Case</span>
+        </button>
         {savedCases().length > 0 && <div className="workspace-label">SAVED IN THIS BROWSER</div>}
         {savedCases().map((entry) => <button
           className={`nav-item ${snapshot?.case.id === entry.caseId ? "active" : ""}`}
@@ -311,7 +403,7 @@ function App() {
           <div className="welcome-row">
             <div>
               <div className="eyebrow">
-                VOICE-FIRST RETIREMENT WORKSPACE <span className="eyebrow-dot">·</span> EPF &amp; EPS
+                CLAIMS MADE CLEAR <span className="eyebrow-dot">·</span> GUIDED BY VOICE OR TEXT
               </div>
               <h1>
                 {view === "Overview" ? (
@@ -324,7 +416,7 @@ function App() {
                 )}
               </h1>
               <p className="welcome-subtitle">
-                {snapshot ? "Synchronized with live backend case state." : "Tell me about your retirement to create your private case."}
+                {snapshot?.case.is_demo ? "Synthetic case for exploring ClaimRelay." : snapshot ? "Your claim workspace is up to date." : "Choose a new claim or explore the demo."}
               </p>
             </div>
             {snapshot && <button className="outline-button" onClick={() => refreshSnapshot(snapshot.case.id)}>
@@ -341,11 +433,22 @@ function App() {
           )}
 
           {/* Persistent Voice Dock across all screens */}
-          {!snapshot && <section className="panel" style={{ marginBottom: 18 }}>
-            <span className="section-kicker">VOICE ONBOARDING</span>
-            <h2>Start your retirement case</h2>
-            <p>Speak or type your name, age, pensionable service years, whether you left service, and your retirement reason. You can add details in later turns.</p>
-            <p>For example: “My name is Asha Rao. I retired by superannuation, I am 60, I have 28 years of service, and I left service.”</p>
+          {!snapshot && <section className="panel entry-panel">
+            <span className="section-kicker">GET STARTED</span>
+            <h2>Choose your path</h2>
+            <div className="entry-options">
+              <button type="button" className="entry-option" onClick={startNewCase}>
+                <Mic size={20} /><strong>Start a New Claim</strong><span>Tell ClaimRelay about your situation by voice or text.</span>
+              </button>
+              <button type="button" className="entry-option" onClick={exploreDemo} disabled={demoBusy}>
+                <Landmark size={20} /><strong>Explore Demo Case</strong><span>Explore a sample case, its documents, and next steps.</span>
+              </button>
+            </div>
+            <p>Start by describing your situation. You can add details and documents as your case develops. For EPF and EPS claims, include your age, service years, and why you left service.</p>
+          </section>}
+          {snapshot?.case.is_demo && <section className="demo-banner" role="status">
+            <div><strong>DEMO MODE · SYNTHETIC DATA</strong><p>Documents, corrections, rejections, and drafts here are simulated. Nothing is sent to EPFO.</p></div>
+            <button type="button" onClick={resetDemo} disabled={demoBusy}>Reset Demo</button>
           </section>}
           <VoiceDock
             key={dockGeneration}
@@ -356,6 +459,19 @@ function App() {
             onNotice={(msg) => setNotice(msg)}
           />
 
+          {snapshot && <section className="next-step-card" aria-label="Your next step">
+            <div>
+              <span className="section-kicker">YOUR NEXT STEP</span>
+              <h2>{nextAction ? nextAction.title ?? "Continue your claim" : "All current steps complete"}</h2>
+              <p>{nextAction ? nextAction.description : "Review your claims and timeline, or ask ClaimRelay a question."}</p>
+              {nextAction?.status === "BLOCKED" && <small>Waiting for the information or prerequisite above.</small>}
+            </div>
+            {nextAction && <button type="button" onClick={goToNextStep}>
+              {nextAction.type === "prepare_application" && nextAction.status === "BLOCKED" ? "Tell ClaimRelay" : nextAction.type === "verify_required_document" || nextAction.type === "resolve_document_issue" ? "Open Documents" : "Open Claim"}
+              <ArrowRight size={15} />
+            </button>}
+          </section>}
+
           {snapshot && view === "Overview" && (
             <>
               <section className="stats-grid" aria-label="Claims summary">
@@ -365,7 +481,7 @@ function App() {
                   </span>
                   <span className="stat-label">Discovered claims</span>
                   <div className="stat-value">{claims.length}</div>
-                  <div className="stat-foot">EPF Settlement &amp; EPS Pension</div>
+                  <div className="stat-foot">Claims identified for this case</div>
                 </article>
                 <article className="stat-card">
                   <span className="stat-icon peach">
@@ -426,11 +542,11 @@ function App() {
                               }`}
                             >
                               <span />
-                              {claim.lifecycle_status}
+                              {displayLabel(claim.lifecycle_status)}
                             </span>
                           </div>
                           <p>
-                            {claim.institution ?? "EPFO"} · Eligibility: {claim.eligibility_status}
+                            {claim.institution ?? "EPFO"} · Eligibility: {displayLabel(claim.eligibility_status)}
                           </p>
                           <small>
                             {claim.blockers.length > 0
@@ -461,7 +577,7 @@ function App() {
                     </div>
                   </div>
                   <div className="action-list">
-                    {actions.map((action) => (
+                    {pendingActions.slice(0, 3).map((action) => (
                       <article
                         className={`action-row ${action.status === "DONE" ? "is-done" : ""}`}
                         key={action.id}
@@ -514,10 +630,10 @@ function App() {
                           <h3>{claim.title ?? claim.entitlement_code}</h3>
                           <span className="status-pill">
                             <span />
-                            {claim.lifecycle_status}
+                            {displayLabel(claim.lifecycle_status)}
                           </span>
                         </div>
-                        <p>{claim.eligibility_status}</p>
+                        <p>{displayLabel(claim.eligibility_status)}</p>
                       </div>
                     </article>
                   ))}
@@ -540,8 +656,8 @@ function App() {
                       </button>
                     </div>
                     <p className="panel-intro">
-                      Status: <strong>{selectedClaim.lifecycle_status}</strong> · Eligibility:{" "}
-                      <strong>{selectedClaim.eligibility_status}</strong>
+                      Status: <strong>{displayLabel(selectedClaim.lifecycle_status)}</strong> · Eligibility:{" "}
+                      <strong>{displayLabel(selectedClaim.eligibility_status)}</strong>
                     </p>
                     {selectedClaim.official_sources.length > 0 && (
                       <div className="workspace-block">
@@ -557,23 +673,23 @@ function App() {
                         </ul>
                       </div>
                     )}
-                    <div className="workspace-block">
-                      <strong>Claim timeline</strong>
+                    <details className="workspace-block history-disclosure">
+                      <summary>Claim history ({timeline.filter((t) => !t.claim_id || t.claim_id === selectedClaim.id).length} events)</summary>
                       <div className="timeline-list">
                         {timeline
                           .filter((t) => !t.claim_id || t.claim_id === selectedClaim.id)
                           .map((ev) => (
                             <div className="timeline-item" key={ev.id}>
-                              <span className="timeline-badge">{ev.event_type}</span>
+                              <span className="timeline-badge">{displayLabel(ev.event_type)}</span>
                               <p>{ev.summary}</p>
                               <small>{new Date(ev.occurred_at).toLocaleString()}</small>
                             </div>
                           ))}
                       </div>
-                    </div>
+                    </details>
                   </>
                 ) : (
-                  <p>No claims discovered yet. Describe your retirement circumstances in the voice dock above.</p>
+                  <p>No claims discovered yet. Describe your situation in the voice dock above.</p>
                 )}
               </section>
             </div>
@@ -598,7 +714,7 @@ function App() {
                       <h3>
                         #{action.priority} · {action.title ?? action.type}
                       </h3>
-                      <p>{action.description}</p>
+                      <p>{action.status === "BLOCKED" ? "To unblock: " : action.status === "AVAILABLE" ? "Do this: " : ""}{action.description}</p>
                       <small>
                         Status: {action.status} · Affects {action.affected_claim_ids.length} claim(s)
                       </small>
@@ -621,7 +737,7 @@ function App() {
                 <div className="upload-bar">
                   <select value={docType} onChange={(e) => setDocType(e.target.value)} aria-label="Document type">
                     <option value="identity_proof">Identity proof</option>
-                    <option value="service_record">Employment service record (including corrected copy)</option>
+                    <option value="service_record">Employment service record</option>
                     <option value="retirement_order">Retirement order</option>
                     <option value="correction_proof">Correction proof</option>
                   </select>
@@ -656,7 +772,7 @@ function App() {
                             }`}
                           >
                             <span />
-                            {doc.verification_status}
+                            {displayLabel(doc.verification_status)}
                           </span>
                         </div>
                         <p>
@@ -680,15 +796,20 @@ function App() {
                     <h2>Document Issues</h2>
                   </div>
                 </div>
+                {snapshot.case.is_demo && openIssues.some((issue) => issue.field === "name_mismatch") && <div className="demo-correction">
+                  <p>This demo can add a synthetic corrected service record without document extraction.</p>
+                  <button type="button" onClick={correctDemoServiceRecord} disabled={demoBusy}>Apply simulated correction</button>
+                </div>}
                 <div className="action-list">
-                  {issues.map((issue) => (
-                    <article className="action-row" key={issue.id}>
+                  {openIssues.length === 0 && <p className="empty-issues">No open document discrepancies.</p>}
+                  {openIssues.map((issue) => (
+                    <article className="action-row issue-open" key={issue.id}>
                       <span className="action-check">
-                        {issue.resolution_status === "RESOLVED" ? <Check size={13} /> : "!"}
+                        !
                       </span>
                       <div className="action-copy">
                         <h3>
-                          {issue.field} ({issue.severity})
+                          {displayLabel(issue.field)} ({displayLabel(issue.severity)})
                         </h3>
                         <p>{issue.summary}</p>
                         <small>
@@ -698,6 +819,15 @@ function App() {
                     </article>
                   ))}
                 </div>
+                {resolvedIssues.length > 0 && <details className="resolved-issues">
+                  <summary>Resolved issues ({resolvedIssues.length})</summary>
+                  <div className="action-list">
+                    {resolvedIssues.map((issue) => <article className="action-row is-done" key={issue.id}>
+                      <span className="action-check"><Check size={13} /></span>
+                      <div className="action-copy"><h3>{displayLabel(issue.field)}</h3><p>{issue.summary}</p><small>Resolved · Affected {issue.affected_claim_ids.length} claim(s)</small></div>
+                    </article>)}
+                  </div>
+                </details>}
               </section>
             </div>
           )}
@@ -713,7 +843,7 @@ function App() {
               <div className="timeline-list">
                 {timeline.map((ev) => (
                   <div className="timeline-item" key={ev.id}>
-                    <span className="timeline-badge">{ev.event_type}</span>
+                    <span className="timeline-badge">{displayLabel(ev.event_type)}</span>
                     <p>{ev.summary}</p>
                     <small>{new Date(ev.occurred_at).toLocaleString()}</small>
                   </div>
@@ -729,12 +859,12 @@ function App() {
               </span>
               <div>
                 <strong>Guidance grounded in official sources</strong>
-                <p>Eligibility rules and institutional links are separated from simulated demo actions.</p>
+                <p>{snapshot?.case.is_demo ? "This sample case uses simulated actions; official sources are linked within each claim." : "Each claim includes its official sources and a clear next step."}</p>
               </div>
             </div>
             <div className="privacy-note">
               <LockKeyhole size={15} />
-              <span>API keys stay server-side</span>
+              <span>Documents are processed with your consent</span>
             </div>
           </section>
         </div>

@@ -23,6 +23,7 @@ from .domain import execute_intent
 from .models import ApplicationDraft, Case, Claim, Document
 from .snapshots import case_snapshot
 from api.claim_adapter import display_snapshot
+from .management.commands.seed_retirement import apply_demo_correction, reset_demo, seed_case
 
 
 def _snapshot(case: Case) -> dict:
@@ -50,6 +51,34 @@ def _safe_snapshot_document(case: Case, document: Document) -> dict:
     snapshot = _snapshot(case)
     payload = next((item for item in snapshot["documents"] if item["id"] == str(document.id)), None)
     return payload or {"id": str(document.id), "verification_status": document.status}
+
+
+def _demo_case_from_request(request) -> Case | None:
+    case_id = authorized_case_id(request)
+    return Case.objects.select_related("profile").filter(pk=case_id, demo_key="retirement").first() if case_id else None
+
+
+class DemoStartView(APIView):
+    def post(self, request):
+        case = seed_case()
+        return Response({"snapshot": _snapshot(case), "case_access_token": case.access_token})
+
+
+class DemoResetView(APIView):
+    def post(self, request):
+        if _demo_case_from_request(request) is None:
+            return _error("DEMO_ACCESS_DENIED", "Open the demo case before resetting it.", 403)
+        case = reset_demo()
+        return Response({"snapshot": _snapshot(case), "case_access_token": case.access_token})
+
+
+class DemoCorrectionView(APIView):
+    def post(self, request):
+        case = _demo_case_from_request(request)
+        if case is None:
+            return _error("DEMO_ACCESS_DENIED", "Open the demo case before using a simulated correction.", 403)
+        apply_demo_correction(case)
+        return Response({"snapshot": _snapshot(case)})
 
 
 class ClaimView(APIView):

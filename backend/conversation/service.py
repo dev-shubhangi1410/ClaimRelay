@@ -138,6 +138,9 @@ def _format_response_text(result: DomainResult, parsed: ParsedIntent | None = No
     claims = snapshot.get("claims") or []
     actions = snapshot.get("actions") or []
     issues = [i for i in (snapshot.get("document_issues") or []) if i.get("resolution_status") == "OPEN"]
+    if parsed and parsed.claim_id:
+        actions = [action for action in actions if parsed.claim_id in action.get("affected_claim_ids", [])]
+        issues = [issue for issue in issues if parsed.claim_id in issue.get("affected_claim_ids", [])]
 
     if op in ("CREATE_CASE", "DISCOVER_ENTITLEMENTS", "ANSWER_CLARIFICATION"):
         titles = facts.get("claim_titles") or [c.get("title") for c in claims]
@@ -173,15 +176,16 @@ def _format_response_text(result: DomainResult, parsed: ParsedIntent | None = No
     if op == "GET_BLOCKERS":
         if issues:
             return f"Your claims are currently blocked by: {issues[0].get('summary', 'an open document discrepancy.')}"
-        pending = [a.get("title") for a in actions if a.get("status") != "DONE"]
+        pending = next((a for a in actions if a.get("status") == "AVAILABLE"), None) or next((a for a in actions if a.get("status") == "BLOCKED"), None)
         if pending:
-            return f"Your next blocker to clear is: {pending[0]}."
+            return f"Your next blocker to clear is: {pending.get('title')}. {pending.get('description', '')}"
         return "You have no blocking issues right now."
 
     if op == "GET_NEXT_ACTIONS":
-        pending = [a.get("title") for a in actions if a.get("status") != "DONE"]
-        if pending:
-            return f"You have {len(pending)} pending actions. Top priority: {pending[0]}."
+        pending = [a for a in actions if a.get("status") != "DONE"]
+        next_action = next((a for a in pending if a.get("status") == "AVAILABLE"), None) or (pending[0] if pending else None)
+        if next_action:
+            return f"You have {len(pending)} pending actions. Next: {next_action.get('title')}. {next_action.get('description', '')}"
         return "All actions in your plan are complete."
 
     if op == "NAVIGATE" and parsed and parsed.target_view:
@@ -404,6 +408,11 @@ def handle_conversation_turn(
         }, 503
 
     parsed.extracted_facts = normalize_facts(parsed.extracted_facts)
+    if not parsed.claim_id and parsed.entitlement_hint:
+        hint = parsed.entitlement_hint.lower()
+        code = "eps_pension" if "eps" in hint or "pension" in hint else "epf_settlement" if "epf" in hint or "provident" in hint else None
+        if code:
+            parsed.claim_id = next((claim["id"] for claim in snapshot.get("claims", []) if claim.get("entitlement_code") == code), None)
     if resolved_case_id is None and parsed.intent != "create_case":
         return {
             "turn_id": str(uuid4()), "status": "error",
