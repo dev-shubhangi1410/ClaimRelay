@@ -59,6 +59,26 @@ class ProviderFallbackTests(SimpleTestCase):
 
     @patch("conversation.intent_parser.httpx.Client")
     @patch.dict(os.environ, {"AI_PROVIDER": "groq", "GEMINI_API_KEY": "", "GROQ_API_KEY": "groq-test"})
+    def test_ai_parser_keeps_explicit_spoken_facts_it_omits(self, client_factory):
+        client = client_factory.return_value.__enter__.return_value
+        client.post.return_value.status_code = 200
+        client.post.return_value.json.return_value = {"choices": [{"message": {"content": json.dumps({
+            "intent": "create_case",
+            "preferred_language": "en",
+            "needs_clarification": False,
+            "requires_confirmation": False,
+            "extracted_facts_json": json.dumps({"full_name": "Asha Rao"}),
+        })}}]}
+        spoken = "Hello, my name is Asha Rao. I retired by superannuation. I am sixty. I have twenty years of service and I left service."
+        parsed = parse_user_intent(text=spoken, context={}, snapshot={})
+        self.assertEqual(parsed.extracted_facts, {
+            "full_name": "Asha Rao", "age_years": 60,
+            "eps_eligible_service_years": 20, "left_service": True,
+            "retirement_reason": "superannuation",
+        })
+
+    @patch("conversation.intent_parser.httpx.Client")
+    @patch.dict(os.environ, {"AI_PROVIDER": "groq", "GEMINI_API_KEY": "", "GROQ_API_KEY": "groq-test"})
     def test_intent_returns_error_when_configured_provider_fails(self, client_factory):
         client_factory.return_value.__enter__.return_value.post.return_value.status_code = 503
         with self.assertRaises(IntentParserError) as error:

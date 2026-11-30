@@ -48,7 +48,7 @@ function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [docType, setDocType] = useState("service_record");
+  const [docType, setDocType] = useState("identity_proof");
   const [externalProcessingConsent, setExternalProcessingConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dockGeneration, setDockGeneration] = useState(0);
@@ -70,6 +70,15 @@ function App() {
   }, [isMobile]);
 
   function navigateMobile(screen: MobileScreen) {
+    if (screen === "documents") {
+      const pending = snapshot?.actions.filter((action) => action.status !== "DONE") ?? [];
+      const action = pending.find((item) => item.status === "AVAILABLE") ?? pending[0];
+      if (action?.type === "verify_required_document" || action?.type === "resolve_document_issue") {
+        const instruction = `${action.title ?? ""} ${action.description ?? ""}`.toLowerCase();
+        if (instruction.includes("service record")) setDocType("service_record");
+        else if (instruction.includes("identity proof")) setDocType("identity_proof");
+      }
+    }
     setMobileScreen(screen);
     const viewForScreen: Partial<Record<MobileScreen, View>> = {
       home: "Overview", claims: "My claims", claim: "My claims", documents: "Documents",
@@ -273,8 +282,7 @@ function App() {
   function goToNextStep() {
     if (!nextAction) return;
     if (nextAction.type === "verify_required_document" || nextAction.type === "resolve_document_issue") {
-      setView("Documents");
-      setMobileScreen("documents");
+      navigateMobile("documents");
       return;
     }
     if (nextAction.type === "prepare_application" && nextAction.status === "BLOCKED") {

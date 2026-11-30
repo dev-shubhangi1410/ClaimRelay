@@ -38,10 +38,18 @@ class DemoModeTests(TestCase):
         self.assertEqual(len([i for i in data["snapshot"]["document_issues"] if i["resolution_status"] == "OPEN"]), 1)
         self.assertGreaterEqual(len(data["snapshot"]["timeline"]), 2)
 
+        other_demo = self.client.post("/api/demo/start/").json()
+        other_demo_id = other_demo["snapshot"]["case"]["id"]
+        self.assertNotEqual(other_demo_id, demo_id)
+        self.assertEqual(len([i for i in other_demo["snapshot"]["document_issues"] if i["resolution_status"] == "OPEN"]), 1)
+
         output = StringIO()
         call_command("seed_demo", stdout=output)
+        seeded_id = str(Case.objects.get(demo_key="retirement").id)
+        call_command("seed_demo", stdout=StringIO())
         self.assertEqual(Case.objects.filter(demo_key="retirement").count(), 1)
-        self.assertEqual(str(Case.objects.get(demo_key="retirement").id), demo_id)
+        self.assertEqual(str(Case.objects.get(demo_key="retirement").id), seeded_id)
+        self.assertNotIn(seeded_id, {demo_id, other_demo_id})
 
         real = self.create_real_case("My name is Asha Rao. I retired by superannuation, I am 60, I have 28 years of service, and I left service")
         real_id = real["snapshot"]["case"]["id"]
@@ -53,6 +61,8 @@ class DemoModeTests(TestCase):
         corrected = correction.json()["snapshot"]
         self.assertTrue(all(i["resolution_status"] == "RESOLVED" for i in corrected["document_issues"]))
         self.assertTrue(all(c["lifecycle_status"] == "READY" for c in corrected["claims"]))
+        self.assertEqual(Case.objects.get(pk=other_demo_id).version, other_demo["snapshot"]["case"]["version"])
+        self.assertEqual(len([i for i in self.client.post("/api/demo/start/").json()["snapshot"]["document_issues"] if i["resolution_status"] == "OPEN"]), 1)
         call_command("seed_demo", stdout=StringIO())
         self.assertEqual(Case.objects.get(pk=demo_id).version, corrected["case"]["version"])
         self.assertEqual(self.client.get(f"/api/claims/{corrected['claims'][0]['id']}/export/").status_code, 200)
@@ -64,6 +74,7 @@ class DemoModeTests(TestCase):
         self.assertEqual(reset.status_code, 200, reset.content)
         reset_data = reset.json()
         self.assertNotEqual(reset_data["snapshot"]["case"]["id"], demo_id)
+        self.assertEqual(Case.objects.get(pk=other_demo_id).version, other_demo["snapshot"]["case"]["version"])
         self.assertEqual(Case.objects.filter(demo_key="retirement").count(), 1)
         self.assertTrue(Case.objects.filter(pk=real_id, demo_key__isnull=True).exists())
         self.assertEqual(Claim.objects.filter(case_id=real_id).count(), 2)
@@ -73,7 +84,9 @@ class DemoModeTests(TestCase):
         self.assertEqual(self.client.post("/api/demo/reset/").status_code, 403)
         current_demo_id = reset_data["snapshot"]["case"]["id"]
         call_command("seed_demo", "--reset", stdout=StringIO())
-        self.assertNotEqual(str(Case.objects.get(demo_key="retirement").id), current_demo_id)
+        self.assertNotEqual(str(Case.objects.get(demo_key="retirement").id), seeded_id)
+        self.assertTrue(Case.objects.filter(pk=current_demo_id).exists())
+        self.assertTrue(Case.objects.filter(pk=other_demo_id).exists())
         self.assertTrue(Case.objects.filter(pk=real_id).exists())
 
     def test_blocked_eps_action_and_voice_explain_exact_missing_fact(self):

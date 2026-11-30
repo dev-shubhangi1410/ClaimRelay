@@ -19,6 +19,8 @@ Open **http://localhost:3000**. Compose builds the app, starts PostgreSQL, appli
 3. Open a claim to review its status, source links, and timeline, then **Export Draft**.
 4. Use the text conversation to ask “What remains pending?” or report a simulated rejection. **Reset Demo** restores only the demo case.
 
+Each **Explore Demo Case** opens a fresh, separate synthetic case. A saved case in the same browser resumes its own progress. Docker's local database volume also persists across restarts; `docker compose down --volumes` clears **all** local cases and uploads on that computer.
+
 **Start a New Claim** opens separate voice-first onboarding. Typing works without credentials. Microphone transcription and spoken replies require a Sarvam key; real document extraction requires a Gemini or GroqCloud key and upload consent. When a required key is absent, the app says **key not set**. No claim is submitted to an institution.
 
 ## Optional configuration

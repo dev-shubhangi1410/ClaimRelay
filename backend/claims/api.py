@@ -23,7 +23,7 @@ from .domain import execute_intent
 from .models import ApplicationDraft, Case, Claim, Document
 from .snapshots import case_snapshot
 from api.claim_adapter import display_snapshot
-from .management.commands.seed_retirement import apply_demo_correction, reset_demo, seed_case
+from .management.commands.seed_retirement import apply_demo_correction, create_demo_case, reset_demo
 
 
 def _snapshot(case: Case) -> dict:
@@ -55,20 +55,21 @@ def _safe_snapshot_document(case: Case, document: Document) -> dict:
 
 def _demo_case_from_request(request) -> Case | None:
     case_id = authorized_case_id(request)
-    return Case.objects.select_related("profile").filter(pk=case_id, demo_key="retirement").first() if case_id else None
+    return Case.objects.select_related("profile").filter(pk=case_id, demo_key__isnull=False).first() if case_id else None
 
 
 class DemoStartView(APIView):
     def post(self, request):
-        case = seed_case()
+        case = create_demo_case()
         return Response({"snapshot": _snapshot(case), "case_access_token": case.access_token})
 
 
 class DemoResetView(APIView):
     def post(self, request):
-        if _demo_case_from_request(request) is None:
+        case = _demo_case_from_request(request)
+        if case is None:
             return _error("DEMO_ACCESS_DENIED", "Open the demo case before resetting it.", 403)
-        case = reset_demo()
+        case = reset_demo(case)
         return Response({"snapshot": _snapshot(case), "case_access_token": case.access_token})
 
 

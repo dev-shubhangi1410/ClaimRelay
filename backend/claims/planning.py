@@ -106,6 +106,7 @@ def recompute_case(case: Case) -> None:
             action.save(update_fields=["status", "updated_at"])
 
     document_actions: list[Action] = []
+    document_instruction = "Upload this document, review its details, then confirm it."
     for document_type, label in REQUIRED_DOCUMENTS:
         verified = case.documents.filter(document_type=document_type, status=Document.Status.VERIFIED).exists()
         action, _ = Action.objects.get_or_create(
@@ -114,11 +115,14 @@ def recompute_case(case: Case) -> None:
             defaults={
                 "action_type": "verify_required_document",
                 "title": f"Upload and confirm {label}",
-                "description": "Review the extracted fields and confirm the document before preparing a claim draft.",
+                "description": document_instruction,
                 "priority": 1,
             },
         )
         desired = Action.Status.COMPLETED if verified else Action.Status.AVAILABLE
+        if action.description != document_instruction:
+            action.description = document_instruction
+            action.save(update_fields=["description", "updated_at"])
         if action.status != desired:
             action.status = desired
             action.save(update_fields=["status", "updated_at"])

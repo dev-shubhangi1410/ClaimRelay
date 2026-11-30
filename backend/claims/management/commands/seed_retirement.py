@@ -1,5 +1,6 @@
 from datetime import date
 from io import BytesIO
+from uuid import uuid4
 
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
@@ -44,8 +45,8 @@ def seeded_fields(entries: dict[str, tuple[str, str]]) -> dict:
 
 
 @transaction.atomic
-def seed_case() -> Case:
-    existing = Case.objects.select_related("profile").filter(demo_key="retirement").first()
+def seed_case(demo_key: str = "retirement") -> Case:
+    existing = Case.objects.select_related("profile").filter(demo_key=demo_key).first()
     if existing:
         return existing
 
@@ -65,7 +66,7 @@ def seed_case() -> Case:
     case = Case.objects.create(
         profile=profile,
         event_type=Case.EventType.RETIREMENT,
-        demo_key="retirement",
+        demo_key=demo_key,
         facts={"event_date": "2025-10-31", "scenario": "synthetic_retirement"},
     )
 
@@ -173,20 +174,28 @@ def seed_case() -> Case:
     return case
 
 
+def create_demo_case() -> Case:
+    """Give each explorer an independent copy of the synthetic case."""
+    return seed_case(demo_key=f"visitor-{uuid4().hex[:24]}")
+
+
 @transaction.atomic
-def reset_demo() -> Case:
-    existing = Case.objects.select_related("profile").filter(demo_key="retirement").first()
+def reset_demo(case: Case | None = None) -> Case:
+    demo_key = case.demo_key if case is not None else "retirement"
+    if not demo_key:
+        raise ValueError("Only a demo case can be reset.")
+    existing = Case.objects.select_related("profile").filter(demo_key=demo_key).first()
     if existing:
         profile = existing.profile
         existing.delete()
         if not profile.cases.exists():
             profile.delete()
-    return seed_case()
+    return seed_case(demo_key=demo_key)
 
 
 @transaction.atomic
 def apply_demo_correction(case: Case) -> Case:
-    if case.demo_key != "retirement":
+    if not case.demo_key:
         raise ValueError("Only the synthetic demo case can use this action.")
     filename = "synthetic_corrected_service_record.pdf"
     if case.documents.filter(original_filename=filename).exists():

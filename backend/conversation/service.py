@@ -42,7 +42,7 @@ CONSEQUENTIAL_INTENTS = {
 ONBOARDING_QUESTIONS = (
     ("full_name", "What is your full name?"),
     ("age_years", "How old are you?"),
-    ("eps_eligible_service_years", "How many years of pensionable service did you complete?"),
+    ("eps_eligible_service_years", "How many years of service did you complete? For example, 28 years."),
     ("left_service", "Have you left your covered employment?"),
     ("retirement_reason", "Did you leave through superannuation, voluntary retirement, or another reason?"),
 )
@@ -170,12 +170,12 @@ def _format_response_text(result: DomainResult, parsed: ParsedIntent | None = No
 
     if op == "EXPLAIN_DOCUMENT_ISSUE":
         if issues:
-            return f"There is an open document discrepancy: {issues[0].get('summary', 'Name mismatch across documents.')}"
+            return f"There is an open document discrepancy: {issues[0].get('summary', 'Name mismatch across documents.')} Open Documents to review and correct it."
         return "All uploaded documents are currently consistent with no open discrepancies."
 
     if op == "GET_BLOCKERS":
         if issues:
-            return f"Your claims are currently blocked by: {issues[0].get('summary', 'an open document discrepancy.')}"
+            return f"Your claims are currently blocked by: {issues[0].get('summary', 'an open document discrepancy.')} Open Documents to correct it."
         pending = next((a for a in actions if a.get("status") == "AVAILABLE"), None) or next((a for a in actions if a.get("status") == "BLOCKED"), None)
         if pending:
             return f"Your next blocker to clear is: {pending.get('title')}. {pending.get('description', '')}"
@@ -185,7 +185,8 @@ def _format_response_text(result: DomainResult, parsed: ParsedIntent | None = No
         pending = [a for a in actions if a.get("status") != "DONE"]
         next_action = next((a for a in pending if a.get("status") == "AVAILABLE"), None) or (pending[0] if pending else None)
         if next_action:
-            return f"You have {len(pending)} pending actions. Next: {next_action.get('title')}. {next_action.get('description', '')}"
+            destination = " Open Documents to do this." if next_action.get("type") in {"verify_required_document", "resolve_document_issue"} else " Open Action plan to continue."
+            return f"You have {len(pending)} pending actions. Next: {next_action.get('title')}. {next_action.get('description', '')}{destination}"
         return "All actions in your plan are complete."
 
     if op == "NAVIGATE" and parsed and parsed.target_view:
@@ -408,6 +409,10 @@ def handle_conversation_turn(
         }, 503
 
     parsed.extracted_facts = normalize_facts(parsed.extracted_facts)
+    if parsed.intent == "answer_clarification" and session.missing_field in {"age_years", "eligible_service_years", "eps_eligible_service_years"} and session.missing_field not in parsed.extracted_facts:
+        parsed.needs_clarification = True
+        parsed.clarification_field = session.missing_field
+        parsed.clarification_question = "Please give a whole number, for example 28 years. You can type it if the transcript is wrong."
     if not parsed.claim_id and parsed.entitlement_hint:
         hint = parsed.entitlement_hint.lower()
         code = "eps_pension" if "eps" in hint or "pension" in hint else "epf_settlement" if "epf" in hint or "provident" in hint else None
@@ -536,6 +541,11 @@ def handle_conversation_turn(
         else:
             session.missing_field = ""
             session.next_question = ""
+            document_steps = [action.get("title", "").lower() for action in domain_result.snapshot.get("actions", []) if action.get("type") == "verify_required_document" and action.get("status") != "DONE"]
+            if document_steps:
+                response_text = f"{response_text} Next, open Documents to {' and '.join(document_steps)}."
+            elif any(action.get("status") != "DONE" for action in domain_result.snapshot.get("actions", [])):
+                response_text = f"{response_text} Open Action plan to see your next step."
         session.save(update_fields=["missing_field", "next_question", "updated_at"])
     ui_action = _allowlisted_ui_action(parsed, domain_result)
     final_snapshot = _attach_conversation_to_snapshot(domain_result.snapshot, session)

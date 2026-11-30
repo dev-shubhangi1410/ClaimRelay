@@ -82,7 +82,7 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
   const nextAction = actions.find((action) => action.status === "AVAILABLE") ?? pendingActions[0];
   const selectedClaim = claims.find((claim) => claim.id === selectedClaimId) ?? claims[0];
   const hasCase = Boolean(snapshot);
-  const showNav = hasCase && ["home", "claims", "actions", "documents", "more", "activity"].includes(screen);
+  const showNav = hasCase && ["home", "claims", "actions", "documents", "more", "activity", "conversation"].includes(screen);
 
   function openClaim(id: string) {
     onSelectClaim(id);
@@ -127,9 +127,14 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
     {screen === "conversation" && <header className="m-header m-chat-header"><button className="m-icon-button" onClick={() => onNavigate(hasCase ? "home" : "onboarding")} aria-label="Back"><ArrowLeft size={21} /></button><Brand /><button className="m-icon-button" onClick={() => onNavigate("more")} aria-label="More options"><MoreHorizontal size={22} /></button></header>}
 
     <div className={`m-voice-stage ${screen === "onboarding" || screen === "conversation" ? "is-visible" : ""}`}>
+      {screen === "conversation" && hasCase && <div className="m-chat-next-step" aria-label="Your next step">
+        <span className="m-kicker">YOUR NEXT STEP</span>
+        <strong>{nextAction?.title ?? "Your case is up to date"}</strong>
+        <p>{nextAction?.description ?? "Review your claims or ask another question."}</p>
+        <button type="button" onClick={() => nextAction?.type === "verify_required_document" || nextAction?.type === "resolve_document_issue" ? onNavigate("documents") : onNavigate("actions")}>{nextAction?.type === "verify_required_document" || nextAction?.type === "resolve_document_issue" ? "Upload documents" : "View action plan"}<ArrowRight size={16} /></button>
+      </div>}
       <VoiceDock key={dockGeneration} mode="mobile" onboarding={screen === "onboarding"} snapshot={snapshot} language={language} onSnapshotUpdate={onSnapshotUpdate} onUiAction={onUiAction} onNotice={onNotice} />
       {screen === "onboarding" && <div className="m-onboarding-benefits"><span><ShieldCheck size={21} />Understand<br />your case</span><span><ListChecks size={21} />Find next<br />actions</span><span><Sparkles size={21} />Move claims<br />forward</span></div>}
-      {screen === "conversation" && hasCase && <button className="m-chat-home-link" onClick={() => onNavigate("home")}>View my workspace <ArrowRight size={16} /></button>}
     </div>
 
     {screen === "home" && <>

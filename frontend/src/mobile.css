@@ -44,11 +44,17 @@
 .m-header-link { border: 0; background: transparent; color: var(--m-green); font-weight: 700; }
 .m-kicker { color: #809188; letter-spacing: 1.2px; font-size: 10px; font-weight: 800; }
 .m-screen-onboarding, .m-screen-conversation { display: flex; flex-direction: column; min-height: 100dvh; }
+.m-screen-conversation { height: 100dvh; }
 .m-onboarding-copy { padding: 22px 26px 0; }
 .m-onboarding-copy h1 { font: 800 29px/1.14 Manrope, sans-serif; letter-spacing: -1.25px; max-width: 300px; margin: 9px 0 10px; }
 .m-onboarding-copy p { color: var(--m-muted); line-height: 1.48; margin: 0; max-width: 330px; }
 .m-voice-stage { display: none; }
 .m-voice-stage.is-visible { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.m-screen-conversation .m-voice-stage { padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+.m-chat-next-step { margin: 10px 16px 0; padding: 10px 13px; border: 1px solid #cfe1d1; border-radius: 12px; background: #f3faf4; display: grid; gap: 3px; flex: none; }
+.m-chat-next-step strong { font-size: 12px; color: #23563a; }
+.m-chat-next-step p { margin: 0; color: #536b59; line-height: 1.35; font-size: 11px; max-height: 2.7em; overflow: hidden; }
+.m-chat-next-step button { justify-self: start; display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; padding: 0; border: 0; background: transparent; color: #256a52; font-size: 11px; font-weight: 800; }
 .m-voice { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .m-voice-orb-wrap { min-height: 220px; flex: 1; display: grid; place-items: center; padding: 18px; }
 .m-voice-orb { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 170px; height: 170px; border-radius: 50%; border: 12px solid #d8ecdd; background: radial-gradient(circle at 36% 30%, #307d5c, #15533b 72%); box-shadow: 0 0 0 15px #eaf4eb, 0 15px 30px #285a3a33; color: #fff; font-size: 14px; font-weight: 700; }
@@ -72,7 +78,7 @@
 .m-chat-header .claimrelay-logo-symbol { width: 32px; height: 31px; }
 .m-chat-header .claimrelay-wordmark { font-size: 17px; letter-spacing: -1px; }
 .m-voice-conversation { min-height: 0; }
-.m-chat-scroll { display: flex; flex: 1; flex-direction: column; gap: 13px; min-height: 300px; overflow-y: auto; padding: 22px 20px 15px; }
+.m-chat-scroll { display: flex; flex: 1; flex-direction: column; gap: 13px; min-height: 0; overflow-y: auto; padding: 18px 20px 15px; }
 .m-chat-bubble { max-width: 82%; border-radius: 15px; padding: 11px 13px; line-height: 1.45; font-size: 13px; box-shadow: 0 2px 7px #1834260c; white-space: pre-wrap; }
 .m-chat-bubble.user { align-self: flex-end; background: #e3f0e7; color: #254634; border-bottom-right-radius: 4px; }
 .m-chat-bubble.assistant { align-self: flex-start; background: #fff; border: 1px solid var(--m-line); border-bottom-left-radius: 4px; }

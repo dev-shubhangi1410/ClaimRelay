@@ -79,6 +79,33 @@ class IntentParserError(Exception):
 
 FACT_KEYS = {"full_name", "age_years", "eligible_service_years", "eps_eligible_service_years", "retirement_date", "retirement_reason", "left_service"}
 
+_UNITS = {word: value for value, word in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"))}
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_COUNT_PATTERN = r"(?:\d{1,3}|one[ -]hundred|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)"
+
+
+def _parse_count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if not isinstance(value, str):
+        return None
+    match = re.search(rf"\b({_COUNT_PATTERN})\b", value.lower())
+    if not match:
+        return None
+    phrase = match.group(1).replace("-", " ")
+    if phrase.isdigit():
+        number = int(phrase)
+    elif phrase == "one hundred":
+        number = 100
+    elif phrase in _UNITS:
+        number = _UNITS[phrase]
+    else:
+        parts = phrase.split()
+        number = _TENS[parts[0]] + (_UNITS[parts[1]] if len(parts) > 1 else 0)
+    return number
+
 
 def normalize_facts(raw: dict[str, Any]) -> dict[str, Any]:
     """Translate parser vocabulary to confirmed claim facts, dropping unsupported hints."""
@@ -90,11 +117,12 @@ def normalize_facts(raw: dict[str, Any]) -> dict[str, Any]:
     if "age" in facts and "age_years" not in facts:
         facts["age_years"] = facts["age"]
     for key in ("age_years", "eligible_service_years", "eps_eligible_service_years"):
-        value = facts.get(key)
-        if isinstance(value, str):
-            match = re.fullmatch(r"\s*(\d{1,3})(?:\s*(?:years?(?:\s+old)?|yrs?(?:\s+old)?|saal))?\s*", value, re.I)
-            if match:
-                facts[key] = int(match.group(1))
+        if key in facts:
+            number = _parse_count(facts[key])
+            if number is None:
+                facts.pop(key)
+            else:
+                facts[key] = number
     if isinstance(facts.get("left_service"), str):
         value = facts["left_service"].strip().lower()
         if value in {"yes", "true", "left", "ended"}:
@@ -117,14 +145,14 @@ def _local_facts(text: str) -> dict[str, Any]:
     name = re.search(r"\b(?:my name is|i am called|i'm called)\s+([a-z][a-z .'-]{1,100}?)(?=\s*(?:,|\.| and | i am | i'm | age | aged |$))", text, re.I)
     if name:
         facts["full_name"] = name.group(1).strip()
-    age = re.search(r"\b(?:age(?:d)?\s*|i am\s*|i'm\s*)(\d{1,3})(?:\s*(?:years? old|yrs? old))?\b", lower)
+    age = re.search(rf"\b(?:age(?:d)?\s*|i am\s*|i'm\s*)({_COUNT_PATTERN})\b", lower)
     if age:
-        facts["age_years"] = int(age.group(1))
-    service = re.search(r"\b(\d{1,2})\s*(?:years|yrs|saal)\s+(?:of\s+)?(?:pensionable\s+|eligible\s+|eps\s+)?service\b", lower)
+        facts["age_years"] = _parse_count(age.group(1))
+    service = re.search(rf"\b({_COUNT_PATTERN})\s*(?:years|yrs|saal)\s+(?:of\s+)?(?:pensionable\s+|eligible\s+|eps\s+)?service\b", lower)
     if not service:
-        service = re.search(r"\b(?:eps\s+)?(?:eligible\s+|pensionable\s+)?service\s+(?:is|of)\s+(\d{1,2})\s*(?:years|yrs|saal)?\b", lower)
+        service = re.search(rf"\b(?:eps\s+)?(?:eligible\s+|pensionable\s+)?service\s+(?:is|of)\s+({_COUNT_PATTERN})\s*(?:years|yrs|saal)?\b", lower)
     if service:
-        facts["eps_eligible_service_years"] = int(service.group(1))
+        facts["eps_eligible_service_years"] = _parse_count(service.group(1))
     if re.search(r"\b(?:left|ended|quit)\s+(?:my\s+)?(?:covered\s+)?(?:employment|service|job)\b", lower):
         facts["left_service"] = True
     if re.search(r"\b(?:still working|still employed|have not left service)\b", lower):
@@ -417,7 +445,9 @@ def parse_user_intent(
         if not isinstance(parsed_raw, dict):
             raise ValueError("Expected a JSON intent object")
         facts_str = parsed_raw.pop("extracted_facts_json", "{}") or "{}"
-        parsed_raw["extracted_facts"] = normalize_facts(json.loads(facts_str) if isinstance(facts_str, str) else {})
+        model_facts = normalize_facts(json.loads(facts_str) if isinstance(facts_str, str) else {})
+        # Keep explicit facts found in the user's words even when a provider omits them.
+        parsed_raw["extracted_facts"] = {**model_facts, **normalize_facts(_local_facts(text))}
         if not snapshot.get("case") and parsed_raw.get("intent") == "discover_entitlements":
             parsed_raw["intent"] = "create_case"
         parsed_raw["parser_source"] = provider
