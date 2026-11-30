@@ -30,28 +30,16 @@ import {
 } from "lucide-react";
 import { applySimulatedCorrection, clearCaseAccess, confirmDocument, downloadClaimDraft, fetchCaseSnapshot, forgetSavedCase, openDemoCase, resetDemoCase, restoreCaseAccess, saveCaseAccess, savedCaseAccess, savedCases, uploadDocument } from "./api/client";
 import { VoiceDock } from "./components/VoiceDock";
+import { ClaimRelayLogo } from "./components/ClaimRelayLogo";
+import { MobileWorkspace, type MobileScreen } from "./components/MobileWorkspace";
+import { displayLabel } from "./display";
 import type { CaseSnapshot, PreferredLanguage, UiAction } from "./types/contract";
 
 type View = "Overview" | "My claims" | "Action plan" | "Documents" | "Activity";
 
-const statusLabels: Record<string, string> = {
-  ADDITIONAL_INFORMATION_REQUIRED: "Needs more information",
-  POTENTIALLY_ELIGIBLE: "Potentially eligible",
-  APPLICATION_PREPARED: "Draft prepared",
-  DISCOVERED: "Discovered",
-  BLOCKED: "Blocked",
-  READY: "Ready",
-  REJECTED: "Rejected",
-  VERIFIED: "Reviewed",
-  AWAITING_REVIEW: "Needs review",
-  name_mismatch: "Name mismatch",
-};
-
-function displayLabel(value: string): string {
-  return statusLabels[value] ?? value.replaceAll("_", " ").toLowerCase().replace(/^./, (letter) => letter.toUpperCase());
-}
-
 function App() {
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+  const [mobileScreen, setMobileScreen] = useState<MobileScreen>(() => savedCaseAccess() ? "home" : "welcome");
   const [view, setView] = useState<View>("Overview");
   const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
@@ -65,6 +53,35 @@ function App() {
   const [uploading, setUploading] = useState(false);
   const [dockGeneration, setDockGeneration] = useState(0);
   const [demoBusy, setDemoBusy] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 760px)");
+    const update = () => setIsMobile(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const screenForView: Record<View, MobileScreen> = {
+      Overview: "home", "My claims": "claims", "Action plan": "actions", Documents: "documents", Activity: "activity",
+    };
+    setMobileScreen(snapshot || savedCaseAccess() ? screenForView[view] : "welcome");
+  }, [isMobile]);
+
+  function navigateMobile(screen: MobileScreen) {
+    setMobileScreen(screen);
+    const viewForScreen: Partial<Record<MobileScreen, View>> = {
+      home: "Overview", claims: "My claims", claim: "My claims", documents: "Documents",
+      actions: "Action plan", activity: "Activity", more: "Overview", uploadDone: "Documents",
+    };
+    if (viewForScreen[screen]) setView(viewForScreen[screen]);
+  }
+
+  useEffect(() => {
+    if (snapshot && mobileScreen === "welcome") setMobileScreen("home");
+    if (snapshot && mobileScreen === "onboarding") setMobileScreen("conversation");
+  }, [snapshot, mobileScreen]);
 
   function acceptSnapshot(next: CaseSnapshot) {
     const access = savedCaseAccess();
@@ -108,8 +125,9 @@ function App() {
     setLoadError(null);
     setDockGeneration((value) => value + 1);
     setView("Overview");
-    setNotice("Ready to start your new claim.");
-    window.setTimeout(() => document.getElementById("voice-transcript-input")?.focus(), 0);
+    setMobileScreen("onboarding");
+    if (!isMobile) setNotice("Ready to start your new claim.");
+    if (!isMobile) window.setTimeout(() => document.getElementById("voice-transcript-input")?.focus(), 0);
   }
 
   async function exploreDemo() {
@@ -121,6 +139,7 @@ function App() {
       setDockGeneration((value) => value + 1);
       setSelectedClaimId(result.snapshot.claims[0]?.id ?? null);
       setView("Overview");
+      setMobileScreen("home");
       acceptSnapshot(result.snapshot);
       setNotice("Demo case opened. All records and institutional steps here are simulated.");
     } catch (error) {
@@ -142,6 +161,7 @@ function App() {
       setDockGeneration((value) => value + 1);
       setSelectedClaimId(result.snapshot.claims[0]?.id ?? null);
       setView("Overview");
+      setMobileScreen("home");
       acceptSnapshot(result.snapshot);
       setNotice("Only the synthetic demo case was reset.");
     } catch (error) {
@@ -170,6 +190,7 @@ function App() {
     setSelectedClaimId(null);
     setDockGeneration((value) => value + 1);
     setView("Overview");
+    setMobileScreen("home");
     refreshSnapshot(caseId);
   }
 
@@ -177,6 +198,7 @@ function App() {
     if (action.type === "open_claim") {
       setSelectedClaimId(action.claim_id);
       setView("My claims");
+      setMobileScreen("claim");
     } else if (action.type === "open_view") {
       const map: Record<string, View> = {
         overview: "Overview",
@@ -188,17 +210,19 @@ function App() {
       };
       if (map[action.view]) {
         setView(map[action.view]);
+        const mobileMap: Record<string, MobileScreen> = { overview: "home", claims: "claims", workspace: "claim", actions: "actions", documents: "documents", timeline: "activity" };
+        setMobileScreen(mobileMap[action.view]);
       }
     }
   }
 
-  async function handleDocumentUpload(event: ChangeEvent<HTMLInputElement>) {
+  async function handleDocumentUpload(event: ChangeEvent<HTMLInputElement>): Promise<boolean> {
     const file = event.target.files?.[0];
-    if (!file || !snapshot) return;
+    if (!file || !snapshot) return false;
     if (!externalProcessingConsent) {
       setNotice("Confirm external AI document processing before uploading.");
       event.target.value = "";
-      return;
+      return false;
     }
     setUploading(true);
     try {
@@ -207,6 +231,10 @@ function App() {
         acceptSnapshot(res.snapshot);
       }
       setNotice(res.message);
+      return Boolean(res.snapshot);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Document upload failed.");
+      return false;
     } finally {
       setUploading(false);
       setExternalProcessingConsent(false);
@@ -246,15 +274,18 @@ function App() {
     if (!nextAction) return;
     if (nextAction.type === "verify_required_document" || nextAction.type === "resolve_document_issue") {
       setView("Documents");
+      setMobileScreen("documents");
       return;
     }
     if (nextAction.type === "prepare_application" && nextAction.status === "BLOCKED") {
+      if (isMobile) setMobileScreen("conversation");
       document.getElementById("voice-transcript-input")?.focus();
       document.getElementById("voice-transcript-input")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (nextAction.affected_claim_ids[0]) setSelectedClaimId(nextAction.affected_claim_ids[0]);
     setView("My claims");
+    setMobileScreen("claim");
   }
   const profileInitials = (snapshot?.profile.display_name ?? "Applicant")
     .split(" ")
@@ -278,6 +309,37 @@ function App() {
 
   return (
     <div className="app-shell">
+      {isMobile ? <MobileWorkspace
+        screen={mobileScreen}
+        onNavigate={navigateMobile}
+        snapshot={snapshot}
+        loading={loading}
+        loadError={loadError}
+        selectedClaimId={selectedClaimId}
+        onSelectClaim={setSelectedClaimId}
+        language={language}
+        onCycleLanguage={cycleLanguage}
+        onStartNewCase={startNewCase}
+        onExploreDemo={exploreDemo}
+        onResetDemo={resetDemo}
+        onOpenSavedCase={openSavedCase}
+        savedCases={savedCases()}
+        demoBusy={demoBusy}
+        onCorrectDemoServiceRecord={correctDemoServiceRecord}
+        onRefresh={() => refreshSnapshot(snapshot?.case.id)}
+        onSnapshotUpdate={acceptSnapshot}
+        onUiAction={handleUiAction}
+        onNotice={setNotice}
+        dockGeneration={dockGeneration}
+        docType={docType}
+        onDocTypeChange={setDocType}
+        externalProcessingConsent={externalProcessingConsent}
+        onConsentChange={setExternalProcessingConsent}
+        uploading={uploading}
+        onDocumentUpload={handleDocumentUpload}
+        onDocumentConfirmation={handleDocumentConfirmation}
+        onDraftExport={handleDraftExport}
+      /> : <>
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <a
           className="brand"
@@ -287,12 +349,7 @@ function App() {
             setView("Overview");
           }}
         >
-          <span className="brand-mark">
-            <Activity size={18} strokeWidth={2.5} />
-          </span>
-          <span>
-            claimrelay<span className="brand-dot">.</span>
-          </span>
+          <ClaimRelayLogo />
           <button
             className="icon-button mobile-close"
             onClick={() => setMobileOpen(false)}
@@ -869,9 +926,10 @@ function App() {
           </section>
         </div>
       </main>
+      </>}
 
       {notice && (
-        <div className="toast" role="status">
+        <div className={`toast ${isMobile && snapshot && ["home", "claims", "actions", "documents", "activity", "more"].includes(mobileScreen) ? "m-toast-above-nav" : ""}`} role="status">
           <CheckCircle2 size={17} />
           {notice}
           <button onClick={() => setNotice("")} aria-label="Dismiss">

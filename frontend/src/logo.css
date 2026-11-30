@@ -1,0 +1,12 @@
+.claimrelay-logo { display: inline-flex; align-items: center; justify-content: center; flex: none; white-space: nowrap; }
+.claimrelay-logo-symbol { display: block; overflow: visible; flex: none; }
+.claimrelay-wordmark { color: #111b31; font-family: Manrope, sans-serif; font-weight: 800; letter-spacing: -1.5px; line-height: 1; }
+.claimrelay-wordmark span { color: #159f7c; }
+.claimrelay-logo-inline { flex-direction: row; gap: 2px; }
+.claimrelay-logo-inline .claimrelay-logo-symbol { width: 42px; height: 40px; }
+.claimrelay-logo-inline .claimrelay-wordmark { font-size: 21px; }
+.claimrelay-logo-stacked { flex-direction: column; gap: 1px; }
+.claimrelay-logo-stacked .claimrelay-logo-symbol { width: 86px; height: 74px; }
+.claimrelay-logo-stacked .claimrelay-wordmark { font-size: 31px; letter-spacing: -1.9px; }
+.claimrelay-logo-mark .claimrelay-logo-symbol { width: 40px; height: 37px; }
+@media (max-width: 360px) { .claimrelay-logo-inline .claimrelay-wordmark { font-size: 19px; } }

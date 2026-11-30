@@ -24,6 +24,8 @@ import type {
 interface VoiceDockProps {
   snapshot: CaseSnapshot | null;
   language: PreferredLanguage;
+  mode?: "desktop" | "mobile";
+  onboarding?: boolean;
   onSnapshotUpdate: (snapshot: CaseSnapshot) => void;
   onUiAction: (action: UiAction) => void;
   onNotice: (message: string) => void;
@@ -32,6 +34,8 @@ interface VoiceDockProps {
 export function VoiceDock({
   snapshot,
   language,
+  mode = "desktop",
+  onboarding = false,
   onSnapshotUpdate,
   onUiAction,
   onNotice,
@@ -47,11 +51,13 @@ export function VoiceDock({
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [lastAudioBase64, setLastAudioBase64] = useState<string | null>(null);
   const [lastAudioMime, setLastAudioMime] = useState<string>("audio/wav");
+  const [messages, setMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -59,6 +65,12 @@ export function VoiceDock({
       if (audioRef.current) audioRef.current.pause();
     };
   }, []);
+
+  useEffect(() => {
+    if (mode === "mobile" && !onboarding && chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages.length, mode, onboarding]);
 
   function playAudioBase64(b64: string, mime: string) {
     if (audioRef.current) {
@@ -152,6 +164,11 @@ export function VoiceDock({
       setDockState("error");
       return;
     }
+    setMessages((current) => [
+      ...current,
+      ...(textToSend ? [{ role: "user" as const, text: textToSend }] : []),
+      ...(res.response_text ? [{ role: "assistant" as const, text: res.response_text }] : []),
+    ]);
     applyTurnResponse(res);
   }
 
@@ -235,6 +252,53 @@ export function VoiceDock({
     speaking: "Speaking response…",
     error: "Attention needed",
   };
+
+  if (mode === "mobile") {
+    const busy = dockState === "transcribing" || dockState === "processing";
+    return (
+      <section className={`m-voice ${onboarding ? "m-voice-onboarding" : "m-voice-conversation"}`} aria-label="Voice conversation">
+        {onboarding ? (
+          <>
+            <div className="m-voice-orb-wrap">
+              <button type="button" className={`m-voice-orb ${dockState === "recording" ? "is-recording" : ""}`} onClick={dockState === "recording" ? stopRecording : startRecording} disabled={busy} aria-label={dockState === "recording" ? "Stop recording" : "Tap to speak"}>
+                {dockState === "recording" ? <Square size={34} /> : <Mic size={42} />}
+                <span>{dockState === "recording" ? "Tap to stop" : "Tap to speak"}</span>
+              </button>
+            </div>
+            <p className="m-voice-state" role="status">{stateLabel[dockState]}</p>
+            <button type="button" className="m-type-instead" onClick={() => document.getElementById("voice-transcript-input")?.focus()}>Type instead</button>
+          </>
+        ) : (
+          <div className="m-chat-scroll" ref={chatScrollRef} role="log" aria-label="Conversation" aria-live="polite">
+            {messages.length === 0 && <div className="m-chat-bubble assistant">Tell me what you need help with. I’ll help you find your next step.</div>}
+            {messages.map((message, index) => <div className={`m-chat-bubble ${message.role}`} key={`${index}-${message.role}`}>{message.text}</div>)}
+            {busy && <div className="m-chat-bubble assistant m-chat-typing"><span /><span /><span /></div>}
+          </div>
+        )}
+
+        <div className="m-voice-bottom">
+          {clarificationQuestion && <div className="dock-callout dock-clarify" role="status"><strong>More detail needed:</strong> {clarificationQuestion}</div>}
+          {pendingConfirmation && <div className="dock-callout dock-confirm" role="alertdialog" aria-label="Confirm action">
+            <strong>Confirm: {pendingConfirmation.summary}</strong>
+            <div className="dock-confirm-actions">
+              <button type="button" className="confirm-yes" onClick={() => submitTurn("", "manual", { pending_id: pendingConfirmation.pending_id, accepted: true })}><Check size={14} /> Confirm</button>
+              <button type="button" className="confirm-no" onClick={() => submitTurn("", "manual", { pending_id: pendingConfirmation.pending_id, accepted: false })}><X size={14} /> Cancel</button>
+            </div>
+          </div>}
+          {errorMessage && <div className="dock-error" role="alert"><AlertCircle size={15} /><span>{errorMessage}</span><button type="button" onClick={() => setErrorMessage(null)} aria-label="Dismiss error"><X size={14} /></button></div>}
+          <form className="m-voice-input" onSubmit={handleFormSubmit}>
+            {!onboarding && <button type="button" className={`m-chat-mic ${dockState === "recording" ? "is-recording" : ""}`} onClick={dockState === "recording" ? stopRecording : startRecording} disabled={busy} aria-label={dockState === "recording" ? "Stop recording" : "Start voice recording"}>{dockState === "recording" ? <Square size={21} /> : <Mic size={23} />}</button>}
+            <input id="voice-transcript-input" type="text" value={transcript} onChange={(event) => { setTranscript(event.target.value); setInputSource("manual"); }} placeholder="Ask, review, or update your claim…" aria-label="Your message" />
+            <button type="submit" disabled={!transcript.trim() || busy} aria-label="Send message"><Send size={18} /></button>
+          </form>
+          <div className="m-voice-tools">
+            <button type="button" onClick={() => setAutoSpeak((value) => !value)} aria-label={autoSpeak ? "Mute spoken responses" : "Enable spoken responses"}>{autoSpeak ? <Volume2 size={16} /> : <VolumeX size={16} />}{autoSpeak ? "Voice on" : "Voice off"}</button>
+            {lastAudioBase64 && <button type="button" onClick={() => playAudioBase64(lastAudioBase64, lastAudioMime)}><RotateCcw size={15} /> Replay</button>}
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="voice-dock" aria-label="Persistent voice dock">
