@@ -403,7 +403,7 @@ function App() {
           <div className="welcome-row">
             <div>
               <div className="eyebrow">
-                CLAIMS MADE CLEAR <span className="eyebrow-dot">·</span> GUIDED BY VOICE OR TEXT
+                What's yours shouldn't be hard to claim.
               </div>
               <h1>
                 {view === "Overview" ? (
