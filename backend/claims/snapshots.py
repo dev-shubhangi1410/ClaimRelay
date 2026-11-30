@@ -56,6 +56,18 @@ def case_snapshot(case: Case) -> dict:
             and issue.severity == DocumentIssue.Severity.BLOCKING
             and issue.affected_claims.filter(pk=claim.pk).exists()
         ]
+        blockers.extend(
+            {
+                "id": str(action.id),
+                "field": action.code,
+                "severity": "blocking",
+                "summary": action.title,
+            }
+            for action in actions
+            if action.action_type == "verify_required_document"
+            and action.status != Action.Status.COMPLETED
+            and action.affected_claims.filter(pk=claim.pk).exists()
+        )
         claim_actions = [
             action for action in actions if action.affected_claims.filter(pk=claim.pk).exists()
         ]

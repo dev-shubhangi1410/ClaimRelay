@@ -9,6 +9,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .contracts import ActorContext, GetBlockers, PrepareApplication, ReportRejection, ResolveAction, UpdateConfirmedFacts
+from .access import issue_case_token
 from .domain import execute_intent
 from .eligibility import evaluate_entitlement
 from .models import Action, ApplicationDraft, Case, Claim, Document, DocumentIssue
@@ -60,12 +61,13 @@ class ClaimWorkflowTests(TestCase):
 
     def setUp(self):
         self.client = APIClient()
+        self.client.credentials(HTTP_X_CASE_TOKEN=issue_case_token(self.case.id))
         self.provider_order = patch.dict(os.environ, {"AI_PROVIDER": "gemini"})
         self.provider_order.start()
         self.addCleanup(self.provider_order.stop)
 
     def test_seed_has_two_blocked_claims_and_one_shared_prerequisite(self):
-        snapshot = self.client.get("/api/case/").json()
+        snapshot = self.client.get(f"/api/case/?case_id={self.case.id}").json()
         self.assertEqual(len(snapshot["claims"]), 2)
         self.assertTrue(all(claim["lifecycle_status"] == "BLOCKED" for claim in snapshot["claims"]))
         shared = [action for action in snapshot["actions"] if action["code"] == "resolve:name_mismatch"]
@@ -103,7 +105,7 @@ class ClaimWorkflowTests(TestCase):
         )
         self.assertEqual(response.status_code, 201, response.content)
         document_id = response.json()["document"]["id"]
-        self.assertEqual(response.json()["document"]["verification_status"], Document.Status.AWAITING_REVIEW)
+        self.assertEqual(response.json()["document"]["verification_status"], "AWAITING_REVIEW")
         self.assertTrue(extract.called)
 
         confirmed = self.client.post(
@@ -114,9 +116,9 @@ class ClaimWorkflowTests(TestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.content)
         snapshot = confirmed.json()["snapshot"]
         issue = next(item for item in snapshot["document_issues"] if item["field"] == "name_mismatch")
-        self.assertEqual(issue["resolution_status"], DocumentIssue.Status.RESOLVED)
-        self.assertTrue(all(item["lifecycle_status"] == Claim.Status.READY for item in snapshot["claims"]))
-        self.assertEqual(len([a for a in snapshot["actions"] if a["code"] == "resolve:name_mismatch" and a["status"] == Action.Status.COMPLETED]), 1)
+        self.assertEqual(issue["resolution_status"], "RESOLVED")
+        self.assertTrue(all(item["lifecycle_status"] == "READY" for item in snapshot["claims"]))
+        self.assertEqual(len([a for a in snapshot["actions"] if a["code"] == "resolve:name_mismatch" and a["status"] == "DONE"]), 1)
 
         claim_id = snapshot["claims"][0]["id"]
         exported = self.client.get(f"/api/claims/{claim_id}/export/")

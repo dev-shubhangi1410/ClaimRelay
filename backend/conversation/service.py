@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from django.db import transaction
 from django.utils import timezone
 
-from api.claim_adapter import active_case
+from claims.access import issue_case_token
 from api.domain_contract import (
     ActorContext,
     AnswerClarificationCommand,
@@ -29,7 +29,7 @@ from api.domain_contract import (
     execute_intent,
     get_authoritative_snapshot,
 )
-from .intent_parser import IntentParserError, ParsedIntent, parse_user_intent
+from .intent_parser import IntentParserError, ParsedIntent, normalize_facts, parse_user_intent
 from .models import ConversationSession, ConversationTurn, PendingConfirmation
 
 CONSEQUENTIAL_INTENTS = {
@@ -38,6 +38,14 @@ CONSEQUENTIAL_INTENTS = {
     "resolve_action",
     "prepare_application",
 }
+
+ONBOARDING_QUESTIONS = (
+    ("full_name", "What is your full name?"),
+    ("age_years", "How old are you?"),
+    ("eps_eligible_service_years", "How many years of pensionable service did you complete?"),
+    ("left_service", "Have you left your covered employment?"),
+    ("retirement_reason", "Did you leave through superannuation, voluntary retirement, or another reason?"),
+)
 
 
 def _build_domain_command(parsed: ParsedIntent, session: ConversationSession) -> DomainCommand:
@@ -204,7 +212,9 @@ def _attach_conversation_to_snapshot(
     snapshot: dict[str, Any],
     session: ConversationSession,
     pending_summary: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
+    if not snapshot.get("case"):
+        return None
     updated = dict(snapshot)
     updated["conversation"] = {
         "id": str(session.id),
@@ -235,12 +245,14 @@ def handle_conversation_turn(
     if existing_turn is not None:
         return existing_turn.response_payload, 200
 
-    resolved_case_id = UUID(case_id) if case_id else active_case().id
+    resolved_case_id = UUID(case_id) if case_id else None
 
     # 2. Load or create session
     session = None
     if conversation_id:
         session = ConversationSession.objects.filter(id=UUID(conversation_id)).first()
+        if session and session.case_id != resolved_case_id:
+            raise ValueError("Conversation does not belong to this case.")
     if session is None:
         session = ConversationSession.objects.create(case_id=resolved_case_id)
     elif session.case_id is None:
@@ -248,7 +260,7 @@ def handle_conversation_turn(
         session.save(update_fields=["case_id", "updated_at"])
 
     actor = ActorContext(preferred_language=session.preferred_language or "en")  # type: ignore[arg-type]
-    snapshot = get_authoritative_snapshot(resolved_case_id)
+    snapshot = get_authoritative_snapshot(resolved_case_id) if resolved_case_id else {}
 
     # 3. Handle confirmation response if provided
     if confirmation is not None:
@@ -391,10 +403,22 @@ def handle_conversation_turn(
             "error": {"code": exc.code, "message": exc.message},
         }, 503
 
-    # Update session language and extracted facts
+    parsed.extracted_facts = normalize_facts(parsed.extracted_facts)
+    if resolved_case_id is None and parsed.intent != "create_case":
+        return {
+            "turn_id": str(uuid4()), "status": "error",
+            "response_text": "Start by telling me about your retirement to create your case.",
+            "response_language": session.preferred_language, "snapshot": None,
+            "ui_action": None, "confirmation": None,
+            "error": {"code": "CASE_REQUIRED", "message": "Start retirement onboarding first."},
+        }, 400
+    if resolved_case_id is not None and parsed.intent == "create_case":
+        parsed.intent = "discover_entitlements"
+    if parsed.intent == "create_case":
+        parsed.needs_clarification = False
+
+    # Update session language; facts are stored only after a successful domain write.
     session.preferred_language = parsed.preferred_language
-    if parsed.extracted_facts:
-        session.confirmed_facts = {**session.confirmed_facts, **parsed.extracted_facts}
     if parsed.claim_id:
         try:
             session.active_claim_id = UUID(parsed.claim_id)
@@ -484,7 +508,26 @@ def handle_conversation_turn(
         expected_case_version=expected_case_version,
     )
 
+    access_token = None
+    if parsed.intent == "create_case" and not domain_result.error:
+        resolved_case_id = UUID(domain_result.snapshot["case"]["id"])
+        session.case_id = resolved_case_id
+        access_token = issue_case_token(resolved_case_id)
+    if not domain_result.error and parsed.extracted_facts:
+        session.confirmed_facts = {**session.confirmed_facts, **parsed.extracted_facts}
+    session.save()
+
     response_text = _format_response_text(domain_result, parsed=parsed)
+    if not domain_result.error and parsed.intent in {"create_case", "discover_entitlements", "answer_clarification"}:
+        confirmed = domain_result.snapshot.get("profile", {}).get("confirmed_facts", {})
+        upcoming = next(((field, question) for field, question in ONBOARDING_QUESTIONS if field not in confirmed), None)
+        if upcoming:
+            session.missing_field, session.next_question = upcoming
+            response_text = f"{response_text} {session.next_question}"
+        else:
+            session.missing_field = ""
+            session.next_question = ""
+        session.save(update_fields=["missing_field", "next_question", "updated_at"])
     ui_action = _allowlisted_ui_action(parsed, domain_result)
     final_snapshot = _attach_conversation_to_snapshot(domain_result.snapshot, session)
 
@@ -498,6 +541,8 @@ def handle_conversation_turn(
         "confirmation": None,
         "error": domain_result.error.model_dump() if domain_result.error else None,
     }
+    if access_token:
+        payload["case_access_token"] = access_token
     ConversationTurn.objects.create(
         session=session,
         client_turn_id=turn_uuid,

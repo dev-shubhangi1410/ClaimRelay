@@ -113,6 +113,7 @@ export interface ConversationTurnRequest {
 }
 
 export interface ConversationTurnResponse {
+  case_access_token?: string;
   turn_id: string | null;
   status: "completed" | "clarification_required" | "confirmation_required" | "error";
   response_text: string;

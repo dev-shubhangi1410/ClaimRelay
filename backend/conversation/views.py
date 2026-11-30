@@ -1,6 +1,7 @@
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
+from claims.access import can_access_case
 
 from .service import handle_conversation_turn
 
@@ -24,10 +25,16 @@ def conversation_turn_view(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    case_id = data.get("case_id")
+    if case_id and not can_access_case(request, case_id):
+        return Response({"error": {"code": "CASE_ACCESS_DENIED", "message": "This case access token is missing or invalid."}}, status=403)
+    if not case_id and data.get("confirmation"):
+        return Response({"error": {"code": "CASE_REQUIRED", "message": "A case is required for confirmation."}}, status=400)
+
     try:
         payload, http_status = handle_conversation_turn(
             conversation_id=data.get("conversation_id"),
-            case_id=data.get("case_id"),
+            case_id=case_id,
             client_turn_id=str(client_turn_id),
             text=data.get("text", ""),
             input_source=data.get("input_source", "manual"),
