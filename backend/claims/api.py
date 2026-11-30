@@ -6,7 +6,6 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -18,10 +17,16 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .contracts import ActorContext, PrepareApplication
+from .access import authorized_case_id, can_access_case
 from .documents import UploadError, confirm_document, upload_document
 from .domain import execute_intent
 from .models import ApplicationDraft, Case, Claim, Document
 from .snapshots import case_snapshot
+from api.claim_adapter import display_snapshot
+
+
+def _snapshot(case: Case) -> dict:
+    return display_snapshot(case_snapshot(case))
 
 
 def _error(code: str, message: str, http_status: int, snapshot: dict | None = None) -> Response:
@@ -33,51 +38,41 @@ def _error(code: str, message: str, http_status: int, snapshot: dict | None = No
 
 def _case_from_request(request) -> Case | None:
     case_id = request.query_params.get("case_id") or request.data.get("case_id")
-    if case_id:
+    if case_id and can_access_case(request, case_id):
         try:
             return Case.objects.select_related("profile").get(pk=UUID(str(case_id)))
         except (ValueError, Case.DoesNotExist):
             return None
-    return Case.objects.filter(lifecycle_status=Case.Status.OPEN).select_related("profile").order_by("-created_at").first()
+    return None
 
 
 def _safe_snapshot_document(case: Case, document: Document) -> dict:
-    snapshot = case_snapshot(case)
+    snapshot = _snapshot(case)
     payload = next((item for item in snapshot["documents"] if item["id"] == str(document.id)), None)
     return payload or {"id": str(document.id), "verification_status": document.status}
 
 
-class CaseView(APIView):
-    permission_classes = [AllowAny]
-
-    def get(self, request):
-        case = _case_from_request(request)
-        if case is None:
-            return _error("CASE_NOT_FOUND", "No active case was found. Run the seed_retirement command first.", 404)
-        return Response(case_snapshot(case))
-
-
 class ClaimView(APIView):
-    permission_classes = [AllowAny]
-
     def get(self, request, claim_id):
-        claim = get_object_or_404(Claim.objects.select_related("case", "case__profile"), pk=claim_id)
-        snapshot = case_snapshot(claim.case)
+        case_id = authorized_case_id(request)
+        if not case_id:
+            return _error("CASE_ACCESS_DENIED", "This case access token is missing or invalid.", 403)
+        claim = get_object_or_404(Claim.objects.select_related("case", "case__profile"), pk=claim_id, case_id=case_id)
+        snapshot = _snapshot(claim.case)
         payload = next(item for item in snapshot["claims"] if item["id"] == str(claim.id))
         return Response({"claim": payload, "snapshot": snapshot})
 
 
 class DocumentUploadView(APIView):
-    permission_classes = [AllowAny]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def post(self, request):
         case = _case_from_request(request)
         if case is None:
-            return _error("CASE_NOT_FOUND", "No active case was found.", 404)
+            return _error("CASE_ACCESS_DENIED", "This case access token is missing or invalid.", 403)
         upload = request.FILES.get("file")
         if upload is None:
-            return _error("FILE_REQUIRED", "Choose a PDF, JPEG, or PNG file to upload.", 400, case_snapshot(case))
+            return _error("FILE_REQUIRED", "Choose a PDF, JPEG, or PNG file to upload.", 400, _snapshot(case))
         consent = str(request.data.get("external_processing_consent", "")).lower() in {"true", "1", "yes", "on"}
         try:
             document = upload_document(
@@ -87,46 +82,49 @@ class DocumentUploadView(APIView):
                 external_processing_consent=consent,
             )
         except UploadError as exc:
-            return _error(exc.code, exc.message, exc.status, case_snapshot(case))
+            return _error(exc.code, exc.message, exc.status, _snapshot(case))
 
         if document.status == Document.Status.EXTRACTION_FAILED:
             messages = {
                 "PROVIDER_UNAVAILABLE": "No AI extraction key is set. The file is retained but not processed.",
-                "DOCUMENT_EXTRACTION_FAILED": "The AI providers could not extract this file. Try a clearer synthetic document.",
+                "DOCUMENT_EXTRACTION_FAILED": "The AI providers could not extract this file. Try a clearer document.",
             }
             return _error(
                 document.extraction_error,
                 f"{messages.get(document.extraction_error, 'Document extraction failed.')} Document ID: {document.id}",
                 503 if document.extraction_error == "PROVIDER_UNAVAILABLE" else 502,
-                case_snapshot(case),
+                _snapshot(case),
             )
 
         return Response(
-            {"document": _safe_snapshot_document(case, document), "snapshot": case_snapshot(case)},
+            {"document": _safe_snapshot_document(case, document), "snapshot": _snapshot(case)},
             status=status.HTTP_201_CREATED,
         )
 
 
 class DocumentConfirmView(APIView):
-    permission_classes = [AllowAny]
     parser_classes = [JSONParser]
 
     def post(self, request, document_id):
         if request.data.get("confirm_extracted_fields") is not True:
             return _error("USER_CONFIRMATION_REQUIRED", "Review the extracted fields and explicitly confirm them.", 400)
-        document = get_object_or_404(Document.objects.select_related("case", "case__profile"), pk=document_id)
+        case_id = authorized_case_id(request)
+        if not case_id:
+            return _error("CASE_ACCESS_DENIED", "This case access token is missing or invalid.", 403)
+        document = get_object_or_404(Document.objects.select_related("case", "case__profile"), pk=document_id, case_id=case_id)
         try:
             document = confirm_document(case=document.case, document=document)
         except UploadError as exc:
-            return _error(exc.code, exc.message, exc.status, case_snapshot(document.case))
-        return Response({"document": _safe_snapshot_document(document.case, document), "snapshot": case_snapshot(document.case)})
+            return _error(exc.code, exc.message, exc.status, _snapshot(document.case))
+        return Response({"document": _safe_snapshot_document(document.case, document), "snapshot": _snapshot(document.case)})
 
 
 class ClaimExportView(APIView):
-    permission_classes = [AllowAny]
-
     def get(self, request, claim_id):
-        claim = get_object_or_404(Claim.objects.select_related("case", "case__profile"), pk=claim_id)
+        case_id = authorized_case_id(request)
+        if not case_id:
+            return _error("CASE_ACCESS_DENIED", "This case access token is missing or invalid.", 403)
+        claim = get_object_or_404(Claim.objects.select_related("case", "case__profile"), pk=claim_id, case_id=case_id)
         draft = claim.application_drafts.first()
         if draft is None:
             result = execute_intent(
@@ -138,7 +136,7 @@ class ClaimExportView(APIView):
             )
             if result.error:
                 response_status = 409 if result.error["code"] in {"CLAIM_BLOCKED", "ADDITIONAL_INFORMATION_REQUIRED"} else 422
-                return _error(result.error["code"], result.error["message"], response_status, result.snapshot)
+                return _error(result.error["code"], result.error["message"], response_status, display_snapshot(result.snapshot))
             draft = get_object_or_404(ApplicationDraft, pk=result.operation["draft_id"], claim=claim)
         payload = _render_application_pdf(draft, claim)
         response = HttpResponse(payload, content_type="application/pdf")
@@ -213,7 +211,7 @@ def _render_application_pdf(draft: ApplicationDraft, claim: Claim) -> bytes:
         story.append(Spacer(1, 5))
     story.extend([
         Spacer(1, 18),
-        Paragraph("This document was generated from the synthetic ClaimRelay demo case. It is for review only. No claim was filed and no institution has confirmed eligibility or a benefit amount.", styles["Italic"]),
+        Paragraph("This draft was generated from user-confirmed case details for review only. No claim was filed and no institution has confirmed eligibility or a benefit amount.", styles["Italic"]),
     ])
     pdf.build(story)
     return buffer.getvalue()

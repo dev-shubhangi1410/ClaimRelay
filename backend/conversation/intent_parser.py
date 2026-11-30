@@ -77,6 +77,65 @@ class IntentParserError(Exception):
         self.message = message
 
 
+FACT_KEYS = {"full_name", "age_years", "eligible_service_years", "eps_eligible_service_years", "retirement_date", "retirement_reason", "left_service"}
+
+
+def normalize_facts(raw: dict[str, Any]) -> dict[str, Any]:
+    """Translate parser vocabulary to confirmed claim facts, dropping unsupported hints."""
+    if not isinstance(raw, dict):
+        return {}
+    facts = dict(raw)
+    if "service_years" in facts and "eps_eligible_service_years" not in facts:
+        facts["eps_eligible_service_years"] = facts["service_years"]
+    if "age" in facts and "age_years" not in facts:
+        facts["age_years"] = facts["age"]
+    for key in ("age_years", "eligible_service_years", "eps_eligible_service_years"):
+        value = facts.get(key)
+        if isinstance(value, str):
+            match = re.fullmatch(r"\s*(\d{1,3})(?:\s*(?:years?(?:\s+old)?|yrs?(?:\s+old)?|saal))?\s*", value, re.I)
+            if match:
+                facts[key] = int(match.group(1))
+    if isinstance(facts.get("left_service"), str):
+        value = facts["left_service"].strip().lower()
+        if value in {"yes", "true", "left", "ended"}:
+            facts["left_service"] = True
+        elif value in {"no", "false", "still working"}:
+            facts["left_service"] = False
+    if isinstance(facts.get("retirement_reason"), str):
+        reason = facts["retirement_reason"].strip().lower()
+        facts["retirement_reason"] = {
+            "normal retirement": "superannuation",
+            "voluntary retirement": "voluntary_retirement",
+            "vrs": "voluntary_retirement",
+        }.get(reason, reason)
+    return {key: value for key, value in facts.items() if key in FACT_KEYS}
+
+
+def _local_facts(text: str) -> dict[str, Any]:
+    lower = text.lower()
+    facts: dict[str, Any] = {}
+    name = re.search(r"\b(?:my name is|i am called|i'm called)\s+([a-z][a-z .'-]{1,100}?)(?=\s*(?:,|\.| and | i am | i'm | age | aged |$))", text, re.I)
+    if name:
+        facts["full_name"] = name.group(1).strip()
+    age = re.search(r"\b(?:age(?:d)?\s*|i am\s*|i'm\s*)(\d{1,3})(?:\s*(?:years? old|yrs? old))?\b", lower)
+    if age:
+        facts["age_years"] = int(age.group(1))
+    service = re.search(r"\b(\d{1,2})\s*(?:years|yrs|saal)\s+(?:of\s+)?(?:pensionable\s+|eligible\s+|eps\s+)?service\b", lower)
+    if service:
+        facts["eps_eligible_service_years"] = int(service.group(1))
+    if re.search(r"\b(?:left|ended|quit)\s+(?:my\s+)?(?:covered\s+)?(?:employment|service|job)\b", lower):
+        facts["left_service"] = True
+    if re.search(r"\b(?:still working|still employed|have not left service)\b", lower):
+        facts["left_service"] = False
+    if "voluntary retirement" in lower or "vrs" in lower:
+        facts["retirement_reason"] = "voluntary_retirement"
+    elif "superannuation" in lower or "normal retirement" in lower:
+        facts["retirement_reason"] = "superannuation"
+    elif "permanent total disability" in lower:
+        facts["retirement_reason"] = "permanent_total_disability"
+    return facts
+
+
 def _gemini_api_key() -> str:
     return os.getenv("GEMINI_API_KEY", "").strip()
 
@@ -116,12 +175,27 @@ def _local_fallback_parse(
                 matched_claim_id = c.get("id")
                 break
 
+    extracted = _local_facts(text)
+
     # If answering an active clarification question
     if context.get("missing_field"):
+        field = context["missing_field"]
+        if field == "rejection_reason":
+            return ParsedIntent(
+                intent="report_rejection", preferred_language=lang,
+                claim_id=matched_claim_id, entitlement_hint=entitlement_hint,
+                reason=text.strip(), requires_confirmation=True,
+                confirmation_summary=f"Record this reported rejection reason: {text.strip()}",
+                parser_source="local_fallback",
+            )
+        value = extracted.get(field)
+        if value is None:
+            value = text.strip()
         return ParsedIntent(
             intent="answer_clarification",
             preferred_language=lang,
-            extracted_facts={context["missing_field"]: text.strip()},
+            extracted_facts=normalize_facts({field: value}),
+            clarification_field=field,
             claim_id=matched_claim_id,
             parser_source="local_fallback",
         )
@@ -163,6 +237,12 @@ def _local_fallback_parse(
             parser_source="local_fallback",
         )
 
+    if not snapshot.get("case") and any(k in lower for k in ("retire", "retired", "retirement", "pension", "provident", "epf", "eps")):
+        return ParsedIntent(intent="create_case", preferred_language=lang, extracted_facts=extracted, parser_source="local_fallback")
+
+    if extracted and snapshot.get("case"):
+        return ParsedIntent(intent="discover_entitlements", preferred_language=lang, extracted_facts=extracted, parser_source="local_fallback")
+
     # Document issue explanation
     if any(k in lower for k in ("mismatch", "discrepancy", "document", "name", "aadhaar", "issue")):
         return ParsedIntent(
@@ -197,29 +277,12 @@ def _local_fallback_parse(
     if any(k in lower for k in ("open dashboard", "show claims", "all claims")):
         return ParsedIntent(intent="navigate", preferred_language=lang, target_view="claims", parser_source="local_fallback")
 
-    # Retirement / entitlement discovery
-    if any(k in lower for k in ("retire", "retired", "retirement", "discover", "eligible", "service", "years", "pf", "pension")):
-        facts: dict[str, Any] = {"life_event": "retirement"}
-        years_match = re.search(r"(\d{1,2})\s*(?:years|yrs|saal)", lower)
-        if years_match:
-            facts["service_years"] = int(years_match.group(1))
-        if "mismatch" in lower or "name differs" in lower or "alag" in lower:
-            facts["name_mismatch_reported"] = True
-
-        if "service_years" not in facts and not context.get("confirmed_facts", {}).get("service_years"):
-            return ParsedIntent(
-                intent="discover_entitlements",
-                preferred_language=lang,
-                extracted_facts=facts,
-                needs_clarification=True,
-                clarification_field="service_years",
-                clarification_question="How many years of pensionable service did you complete before retiring?",
-                parser_source="local_fallback",
-            )
+    # Retirement facts and entitlement discovery
+    if extracted or any(k in lower for k in ("retire", "retired", "retirement", "discover", "eligible", "service", "years", "pf", "pension")):
         return ParsedIntent(
             intent="discover_entitlements",
             preferred_language=lang,
-            extracted_facts=facts,
+            extracted_facts=extracted,
             claim_id=matched_claim_id,
             parser_source="local_fallback",
         )
@@ -246,6 +309,8 @@ def parse_user_intent(
     snapshot: dict[str, Any],
 ) -> ParsedIntent:
     """Parse finalized user utterance into a validated ParsedIntent."""
+    if context.get("missing_field"):
+        return _local_fallback_parse(text=text, context=context, snapshot=snapshot)
     gemini_key = _gemini_api_key()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     if not gemini_key and not groq_key:
@@ -284,7 +349,10 @@ def parse_user_intent(
         "3. Ask AT MOST ONE clarification question if a required fact is missing (set needs_clarification=true).\n"
         "4. Set requires_confirmation=true and a concise confirmation_summary for consequential mutations "
         "(report_rejection, update_claim_status, resolve_action, prepare_application).\n"
-        "5. Return ONLY valid JSON matching the schema."
+        "5. Extract only explicit facts using keys full_name, age_years, eligible_service_years, "
+        "eps_eligible_service_years, retirement_date, retirement_reason, left_service. "
+        "Use create_case for a first retirement case and discover_entitlements to update an existing case. "
+        "Return ONLY valid JSON matching the schema."
     )
 
     user_prompt = json.dumps(
@@ -347,7 +415,9 @@ def parse_user_intent(
         if not isinstance(parsed_raw, dict):
             raise ValueError("Expected a JSON intent object")
         facts_str = parsed_raw.pop("extracted_facts_json", "{}") or "{}"
-        parsed_raw["extracted_facts"] = json.loads(facts_str) if isinstance(facts_str, str) else {}
+        parsed_raw["extracted_facts"] = normalize_facts(json.loads(facts_str) if isinstance(facts_str, str) else {})
+        if not snapshot.get("case") and parsed_raw.get("intent") == "discover_entitlements":
+            parsed_raw["intent"] = "create_case"
         parsed_raw["parser_source"] = provider
         return ParsedIntent.model_validate(parsed_raw)
 

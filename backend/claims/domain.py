@@ -294,6 +294,8 @@ def _execute(case: Case, command: DomainCommand) -> tuple[str, dict, bool]:
                 raise ValueError("DOCUMENT_VALIDATION_REQUIRED:Upload and confirm a corrected service record before resolving this shared blocker.")
         elif action.action_type == "prepare_application":
             raise ValueError("INVALID_ACTION:Use prepare_application to complete this action.")
+        elif action.action_type == "verify_required_document":
+            raise ValueError("DOCUMENT_VALIDATION_REQUIRED:Upload and confirm the required document to complete this action.")
 
         action.status = Action.Status.COMPLETED
         action.save(update_fields=["status", "updated_at"])
@@ -325,6 +327,8 @@ def _execute(case: Case, command: DomainCommand) -> tuple[str, dict, bool]:
                 raise ValueError("CLAIM_INELIGIBLE:This claim did not pass the configured eligibility screen.")
             if claim.document_issues.filter(status=DocumentIssue.Status.OPEN, severity=DocumentIssue.Severity.BLOCKING).exists():
                 raise ValueError("CLAIM_BLOCKED:Resolve the shared document blocker before preparing this draft.")
+            if case.actions.filter(action_type="verify_required_document", affected_claims=claim).exclude(status=Action.Status.COMPLETED).exists():
+                raise ValueError("CLAIM_BLOCKED:Upload and confirm the required identity and service documents before preparing this draft.")
             raise ValueError("ADDITIONAL_INFORMATION_REQUIRED:Confirm the missing eligibility information before preparing this draft.")
         return "application_draft_prepared", {"claim_id": str(claim.id), "draft_id": str(draft.id), "revision": draft.revision}, created
 
@@ -367,6 +371,10 @@ def _execute(case: Case, command: DomainCommand) -> tuple[str, dict, bool]:
                 affected_claims__in=claims,
             ).distinct().values("id", "field_name", "description")
         )
+        for action in case.actions.filter(action_type="verify_required_document").exclude(status=Action.Status.COMPLETED):
+            if command.claim_id and not action.affected_claims.filter(pk=command.claim_id).exists():
+                continue
+            blockers.append({"id": action.id, "field_name": action.code, "description": action.title})
         return "blockers_read", {"blockers": [{**item, "id": str(item["id"])} for item in blockers]}, False
 
     if isinstance(command, GetNextActions):

@@ -399,6 +399,8 @@ def confirm_document(*, case: Case, document: Document) -> Document:
         return document
     if document.status != Document.Status.AWAITING_REVIEW:
         raise UploadError("DOCUMENT_NOT_REVIEWABLE", "This document does not have extracted fields ready for review.", 409)
+    if document.document_type in {Document.DocumentType.IDENTITY_PROOF, Document.DocumentType.SERVICE_RECORD} and not _field_value(document, ("full_name", "account_holder_name")):
+        raise UploadError("DOCUMENT_FIELD_REQUIRED", "A readable name is required on identity and service documents. Upload a clearer copy.", 409)
 
     document.status = Document.Status.VERIFIED
     document.save(update_fields=["status"])

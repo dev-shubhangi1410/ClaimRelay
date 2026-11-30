@@ -9,6 +9,8 @@ load_dotenv(BASE_DIR.parent / ".env")
 load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "local-only-development-key")
 DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true"
+if not DEBUG and SECRET_KEY in {"local-only-development-key", "local-compose-development-key"}:
+    raise RuntimeError("Set DJANGO_SECRET_KEY to a private value when DJANGO_DEBUG=false.")
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend").split(",")

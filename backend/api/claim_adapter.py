@@ -4,20 +4,14 @@ from uuid import UUID
 
 from claims import contracts as claim_commands
 from claims.domain import execute_intent as execute_claim_intent
-from claims.models import Case, Claim
+from claims.models import Case, Claim, TimelineEvent, UserProfile
+from claims.domain import _validate_confirmed_facts
+from django.db import transaction
 from claims.snapshots import case_snapshot
 
 
 def active_case(case_id=None):
-    query = Case.objects.select_related("profile")
-    if case_id:
-        return query.filter(pk=case_id).first()
-    case = query.filter(lifecycle_status=Case.Status.OPEN).order_by("-created_at").first()
-    if case is None:
-        from claims.management.commands.seed_retirement import seed_case
-
-        case = seed_case()
-    return case
+    return Case.objects.select_related("profile").filter(pk=case_id).first() if case_id else None
 
 
 def display_snapshot(raw):
@@ -89,6 +83,33 @@ def _claim_id(case, supplied_id, entitlement_code):
 def dispatch(*, actor, case_id, command, idempotency_key, expected_case_version):
     from api.domain_contract import DomainError, DomainOperation, DomainResult
 
+    if command.intent == "create_case" and not case_id:
+        try:
+            facts = _validate_confirmed_facts(command.facts) if command.facts else {}
+        except ValueError as exc:
+            code, _, message = str(exc).partition(":")
+            return DomainResult(outcome="rejected", operation=DomainOperation(code="CREATE_CASE"), snapshot={}, error=DomainError(code=code, message=message))
+        with transaction.atomic():
+            profile = UserProfile.objects.create(
+                display_name=facts.get("full_name", "Applicant"),
+                preferred_language=command.preferred_language,
+                confirmed_facts=facts,
+            )
+            case = Case.objects.create(profile=profile, event_type=Case.EventType.RETIREMENT)
+            TimelineEvent.objects.create(case=case, event_type="case_created", summary="Retirement case created from onboarding.", source="user_confirmed")
+            execute_claim_intent(
+                actor=claim_commands.ActorContext(profile_id=profile.id),
+                case_id=case.id,
+                command=claim_commands.DiscoverEntitlements(),
+                idempotency_key=idempotency_key,
+                expected_case_version=None,
+            )
+        snapshot = get_snapshot(case.id)
+        return DomainResult(
+            outcome="applied", operation=DomainOperation(code="CREATE_CASE", changed_ids=[str(case.id)]),
+            snapshot=snapshot, response_facts={"claim_titles": [claim["title"] for claim in snapshot["claims"]]},
+        )
+
     case = active_case(case_id)
     if case is None:
         return DomainResult(outcome="rejected", operation=DomainOperation(code="CASE_NOT_FOUND"), snapshot={}, error=DomainError(code="CASE_NOT_FOUND", message="That case is not available."))
@@ -100,7 +121,7 @@ def dispatch(*, actor, case_id, command, idempotency_key, expected_case_version)
         "get_blockers": claim_commands.GetBlockers,
         "get_next_actions": claim_commands.GetNextActions,
     }
-    if intent in {"create_case", "answer_clarification", "discover_entitlements"}:
+    if intent in {"answer_clarification", "discover_entitlements"}:
         facts = dict(getattr(command, "facts", {}) or {})
         if intent == "answer_clarification" and command.value is not None:
             facts[command.field] = command.value

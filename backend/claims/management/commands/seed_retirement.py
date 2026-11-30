@@ -172,8 +172,9 @@ def seed_case() -> Case:
 
 
 class Command(BaseCommand):
-    help = "Create or refresh the synthetic retirement case used by the ClaimRelay MVP."
+    help = "Create or refresh an optional synthetic retirement test case."
 
     def handle(self, *args, **options):
         case = seed_case()
         self.stdout.write(self.style.SUCCESS(f"Synthetic retirement case ready: {case.id}"))
+        self.stdout.write(f"Case access token: {case.access_token}")

@@ -146,7 +146,7 @@ def get_authoritative_snapshot(case_id: str | UUID | None = None) -> dict[str, A
 def execute_intent(
     *,
     actor: ActorContext,
-    case_id: UUID,
+    case_id: UUID | None,
     command: DomainCommand,
     idempotency_key: UUID,
     expected_case_version: int | None,

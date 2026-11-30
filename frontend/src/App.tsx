@@ -27,7 +27,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { confirmDocument, fetchCaseSnapshot, getClaimExportUrl, uploadDocument } from "./api/client";
+import { clearCaseAccess, confirmDocument, downloadClaimDraft, fetchCaseSnapshot, restoreCaseAccess, saveCaseAccess, savedCaseAccess, savedCases, uploadDocument } from "./api/client";
 import { VoiceDock } from "./components/VoiceDock";
 import type { CaseSnapshot, PreferredLanguage, UiAction } from "./types/contract";
 
@@ -38,20 +38,32 @@ function App() {
   const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
   const [language, setLanguage] = useState<PreferredLanguage>("en");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [docType, setDocType] = useState("service_record");
   const [externalProcessingConsent, setExternalProcessingConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [dockGeneration, setDockGeneration] = useState(0);
+
+  function acceptSnapshot(next: CaseSnapshot) {
+    const access = savedCaseAccess();
+    if (access?.caseId === next.case.id) saveCaseAccess(access.caseId, access.token, next.profile.display_name);
+    setSnapshot((current) => current?.case.id === next.case.id && !next.conversation?.id
+      ? { ...next, conversation: current.conversation }
+      : next);
+    setLoadError(null);
+  }
 
   async function refreshSnapshot(caseId?: string) {
+    const id = caseId ?? savedCaseAccess()?.caseId;
+    if (!id) return;
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await fetchCaseSnapshot(caseId);
-      setSnapshot(data);
+      const data = await fetchCaseSnapshot(id);
+      acceptSnapshot(data);
       if (data.profile?.preferred_language) {
         setLanguage(data.profile.preferred_language);
       }
@@ -66,8 +78,28 @@ function App() {
   }
 
   useEffect(() => {
-    refreshSnapshot();
+    const saved = savedCaseAccess();
+    if (saved) refreshSnapshot(saved.caseId);
   }, []);
+
+  function startNewCase() {
+    clearCaseAccess();
+    setSnapshot(null);
+    setSelectedClaimId(null);
+    setLoadError(null);
+    setDockGeneration((value) => value + 1);
+    setView("Overview");
+    setNotice("Ready to start a new retirement case.");
+  }
+
+  function openSavedCase(caseId: string) {
+    if (!restoreCaseAccess(caseId)) return;
+    setSnapshot(null);
+    setSelectedClaimId(null);
+    setDockGeneration((value) => value + 1);
+    setView("Overview");
+    refreshSnapshot(caseId);
+  }
 
   function handleUiAction(action: UiAction) {
     if (action.type === "open_claim") {
@@ -100,7 +132,7 @@ function App() {
     try {
       const res = await uploadDocument(file, docType, snapshot.case.id, externalProcessingConsent);
       if (res.snapshot) {
-        setSnapshot(res.snapshot);
+        acceptSnapshot(res.snapshot);
       }
       setNotice(res.message);
     } finally {
@@ -113,8 +145,18 @@ function App() {
   async function handleDocumentConfirmation(documentId: string) {
     if (!snapshot) return;
     const result = await confirmDocument(documentId, snapshot.case.id);
-    if (result.snapshot) setSnapshot(result.snapshot);
+    if (result.snapshot) acceptSnapshot(result.snapshot);
     setNotice(result.message);
+  }
+
+  async function handleDraftExport(claimId: string) {
+    try {
+      await downloadClaimDraft(claimId);
+      await refreshSnapshot(snapshot?.case.id);
+      setNotice("Draft downloaded for review.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Draft export failed.");
+    }
   }
 
   const claims = snapshot?.claims ?? [];
@@ -200,6 +242,17 @@ function App() {
             </button>
           ))}
         </nav>
+        {snapshot && <button className="nav-item" onClick={startNewCase}>
+          <Sparkles size={18} /><span>Start another case</span>
+        </button>}
+        {savedCases().length > 0 && <div className="workspace-label">SAVED IN THIS BROWSER</div>}
+        {savedCases().map((entry) => <button
+          className={`nav-item ${snapshot?.case.id === entry.caseId ? "active" : ""}`}
+          key={entry.caseId}
+          onClick={() => openSavedCase(entry.caseId)}
+        >
+          <FolderOpen size={18} /><span>{entry.label}</span>
+        </button>)}
         <div className="sidebar-spacer" />
         <div className="help-card">
           <span className="help-icon">
@@ -271,12 +324,12 @@ function App() {
                 )}
               </h1>
               <p className="welcome-subtitle">
-                Synchronized with live backend case state.
+                {snapshot ? "Synchronized with live backend case state." : "Tell me about your retirement to create your private case."}
               </p>
             </div>
-            <button className="outline-button" onClick={() => refreshSnapshot(snapshot?.case.id)}>
-              <Clock3 size={16} /> Case v{snapshot?.case.version ?? 1}
-            </button>
+            {snapshot && <button className="outline-button" onClick={() => refreshSnapshot(snapshot.case.id)}>
+              <Clock3 size={16} /> Case v{snapshot.case.version}
+            </button>}
           </div>
 
           {loadError && (
@@ -288,15 +341,22 @@ function App() {
           )}
 
           {/* Persistent Voice Dock across all screens */}
+          {!snapshot && <section className="panel" style={{ marginBottom: 18 }}>
+            <span className="section-kicker">VOICE ONBOARDING</span>
+            <h2>Start your retirement case</h2>
+            <p>Speak or type your name, age, pensionable service years, whether you left service, and your retirement reason. You can add details in later turns.</p>
+            <p>For example: “My name is Asha Rao. I retired by superannuation, I am 60, I have 28 years of service, and I left service.”</p>
+          </section>}
           <VoiceDock
+            key={dockGeneration}
             snapshot={snapshot}
             language={language}
-            onSnapshotUpdate={(next) => setSnapshot(next)}
+            onSnapshotUpdate={acceptSnapshot}
             onUiAction={handleUiAction}
             onNotice={(msg) => setNotice(msg)}
           />
 
-          {view === "Overview" && (
+          {snapshot && view === "Overview" && (
             <>
               <section className="stats-grid" aria-label="Claims summary">
                 <article className="stat-card">
@@ -429,7 +489,7 @@ function App() {
             </>
           )}
 
-          {view === "My claims" && (
+          {snapshot && view === "My claims" && (
             <div className="content-grid">
               <section className="panel">
                 <div className="panel-heading">
@@ -472,14 +532,12 @@ function App() {
                         <span className="section-kicker">CLAIM WORKSPACE</span>
                         <h2>{selectedClaim.title ?? selectedClaim.entitlement_code}</h2>
                       </div>
-                      <a
+                      <button
                         className="small-add"
-                        href={getClaimExportUrl(selectedClaim.id)}
-                        target="_blank"
-                        rel="noreferrer"
+                        onClick={() => handleDraftExport(selectedClaim.id)}
                       >
                         <Download size={14} /> Export Draft
-                      </a>
+                      </button>
                     </div>
                     <p className="panel-intro">
                       Status: <strong>{selectedClaim.lifecycle_status}</strong> · Eligibility:{" "}
@@ -521,7 +579,7 @@ function App() {
             </div>
           )}
 
-          {view === "Action plan" && (
+          {snapshot && view === "Action plan" && (
             <section className="panel">
               <div className="panel-heading">
                 <div>
@@ -551,7 +609,7 @@ function App() {
             </section>
           )}
 
-          {view === "Documents" && (
+          {snapshot && view === "Documents" && (
             <div className="content-grid">
               <section className="panel">
                 <div className="panel-heading">
@@ -644,7 +702,7 @@ function App() {
             </div>
           )}
 
-          {view === "Activity" && (
+          {snapshot && view === "Activity" && (
             <section className="panel">
               <div className="panel-heading">
                 <div>

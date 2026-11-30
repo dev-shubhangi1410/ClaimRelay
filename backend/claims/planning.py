@@ -3,10 +3,14 @@ from datetime import date
 from django.db import transaction
 
 from .eligibility import evaluate_entitlement
-from .models import Action, Case, Claim, DocumentIssue
+from .models import Action, Case, Claim, Document, DocumentIssue
 
 
 PREP_ACTION_TYPE = "prepare_application"
+REQUIRED_DOCUMENTS = (
+    (Document.DocumentType.IDENTITY_PROOF, "identity proof"),
+    (Document.DocumentType.SERVICE_RECORD, "employment service record"),
+)
 
 
 def ordered_action_graph(actions: list[Action]) -> tuple[list[Action], list[str]]:
@@ -84,6 +88,28 @@ def recompute_case(case: Case) -> None:
             action.status = Action.Status.COMPLETED
             action.save(update_fields=["status", "updated_at"])
 
+    document_actions: list[Action] = []
+    for document_type, label in REQUIRED_DOCUMENTS:
+        verified = case.documents.filter(document_type=document_type, status=Document.Status.VERIFIED).exists()
+        action, _ = Action.objects.get_or_create(
+            case=case,
+            code=f"document:{document_type}",
+            defaults={
+                "action_type": "verify_required_document",
+                "title": f"Upload and confirm {label}",
+                "description": "Review the extracted fields and confirm the document before preparing a claim draft.",
+                "priority": 1,
+            },
+        )
+        desired = Action.Status.COMPLETED if verified else Action.Status.AVAILABLE
+        if action.status != desired:
+            action.status = desired
+            action.save(update_fields=["status", "updated_at"])
+        action.affected_claims.set(claims)
+        document_actions.append(action)
+
+    missing_documents = any(action.status != Action.Status.COMPLETED for action in document_actions)
+
     for claim in claims:
         previous_status = claim.lifecycle_status
         profile_facts = case.profile.confirmed_facts or {}
@@ -105,7 +131,7 @@ def recompute_case(case: Case) -> None:
             },
         )
         prep.affected_claims.add(claim)
-        prerequisite_actions = [
+        prerequisite_actions = document_actions + [
             action for action in issue_actions.values() if action.affected_claims.filter(pk=claim.pk).exists()
         ]
         prep.prerequisite_actions.set(prerequisite_actions)
@@ -113,7 +139,7 @@ def recompute_case(case: Case) -> None:
         if result.status == Claim.Eligibility.NOT_ELIGIBLE:
             if claim.lifecycle_status not in {Claim.Status.RESOLVED, Claim.Status.WITHDRAWN}:
                 claim.lifecycle_status = Claim.Status.INELIGIBLE
-        elif blockers:
+        elif blockers or missing_documents:
             if claim.lifecycle_status != Claim.Status.REJECTED:
                 claim.lifecycle_status = Claim.Status.BLOCKED
         elif result.status == Claim.Eligibility.POTENTIAL:

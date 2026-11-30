@@ -11,7 +11,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { createUuid, sendConversationTurn, synthesizeSpeech, transcribeAudio } from "../api/client";
+import { createUuid, saveCaseAccess, sendConversationTurn, synthesizeSpeech, transcribeAudio } from "../api/client";
 import type {
   CaseSnapshot,
   ConfirmationChallenge,
@@ -95,6 +95,9 @@ export function VoiceDock({
   }
 
   function applyTurnResponse(res: ConversationTurnResponse) {
+    if (res.case_access_token && res.snapshot?.case.id) {
+      saveCaseAccess(res.snapshot.case.id, res.case_access_token, res.snapshot.profile.display_name);
+    }
     if (res.snapshot) {
       onSnapshotUpdate(res.snapshot);
     }

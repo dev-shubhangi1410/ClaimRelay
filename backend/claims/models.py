@@ -1,6 +1,11 @@
+import secrets
 import uuid
 
 from django.db import models
+
+
+def generate_case_access_token() -> str:
+    return secrets.token_urlsafe(32)
 
 
 class UserProfile(models.Model):
@@ -21,6 +26,7 @@ class Case(models.Model):
         ARCHIVED = "archived", "Archived"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    access_token = models.CharField(max_length=64, default=generate_case_access_token, unique=True, editable=False)
     profile = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="cases")
     event_type = models.CharField(max_length=32, choices=EventType.choices)
     lifecycle_status = models.CharField(max_length=24, choices=Status.choices, default=Status.OPEN)
